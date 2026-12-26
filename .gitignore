@@ -1,0 +1,30 @@
+# Unity generated files
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Ll]ogs/
+[Uu]ser[Ss]ettings/
+[Bb]uilds/
+.cache/
+.tools/
+.utmp/
+__pycache__/
+*.pyc
+.vs/
+.idea/
+*.csproj
+*.sln
+*.suo
+*.user
+*.log
+*.apk
+*.aab
+*.keystore
+*.jks
+.DS_Store
+# Locally licensed game assets
+Assets/LocalGame/
+Assets/LocalGame.meta
+
+# Optional locally installed Unity packages
+/Packages/com.unity.*

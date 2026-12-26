@@ -1,18 +1,42 @@
 # PartyQuest
 
-An unofficial, non-explicit standalone VR project targeting Meta Quest 3 and Quest 3S.
+Неофициальный VR-прототип для автономных Meta Quest 3 и Quest 3S. Проект использует Unity и OpenXR.
 
-## Status
+## Что работает
 
-Project setup. No game assets or playable build are included yet.
+- Локальный импорт статической архитектуры House Party и обычной обстановки из установленной игры. Для проверенной версии извлечено 267 объектов.
+- Перемещение, поворот, телепортация на поверхности пола и взаимодействие с дверями с контроллеров.
+- Захват и отпускание демонстрационных предметов.
+- При отсутствии локальной карты запускается оригинальная процедурная сцена.
 
-## Planned features
+Это прототип. Импорт не переносит персонажей, сценарии, анимации, звук или оригинальные текстуры. Цвета материалов приближены. Двери с неподходящей точкой вращения остаются статическими. Работа на гарнитуре требует проверки.
 
-- Room-scale VR navigation and teleportation
-- Interactive doors and grabbable objects
-- Controller and hand interaction
-- Android APK builds for standalone Quest headsets
+## Подготовка
 
-## Development
+Нужны Unity 6000.3.29f1 с Android Build Support, SDK, NDK и OpenJDK, а для импорта карты Python с UnityPy 1.21.3. В PowerShell из корня проекта можно установить зависимости импорта в папку проекта.
 
-Planned stack: Unity, OpenXR, and Meta XR SDK. Use only assets and code you have permission to use.
+```powershell
+. .\tools\Unity-Environment.ps1
+$env:PYTHONDONTWRITEBYTECODE = '1'
+python -m pip install --no-compile --cache-dir .\.cache\pip --target .\.tools\python-libs 'UnityPy==1.21.3'
+python .\tools\Export-GameMap.py --data 'D:\Games\0\House Party\HouseParty_Data'
+python .\tools\Validate-GameMap.py
+```
+
+Импорт читает установленную игру и записывает результат в `Assets/LocalGame/Resources/PartyQuestMap/house.bytes`. Эта папка исключена из Git. Используйте только свою лицензированную установку. Не публикуйте извлечённые игровые ресурсы.
+
+Если загрузка пакетов Unity зависает, `tools/Install-LocalUnityPackages.ps1` устанавливает проверенные версии пакетов локально в `Packages`. Они исключены из Git.
+
+## Сборка
+
+```powershell
+.\tools\Build-Quest.ps1 -UnityPath 'H:\Tools\Unity\6000.3.29f1\Editor\Unity.exe'
+```
+
+Скрипт настраивает Android, OpenXR и контроллеры Quest. APK сохраняется в `Builds/PartyQuest.apk`. Кэш и журналы сборки размещаются в `.cache` внутри проекта. Для настройки без сборки добавьте `-ConfigureOnly`.
+
+В редакторе доступны **PartyQuest > Configure project** и **PartyQuest > Build Quest APK**. Для запуска без гарнитуры используйте WASD, правую кнопку мыши для обзора и E для двери.
+
+## Публикация
+
+В публичном репозитории хранятся только исходники проекта. Установленная игра, локальная карта, кэши и APK исключены из Git. Полноценный перенос игровой логики House Party потребует исходного проекта или отдельной реализации систем.
