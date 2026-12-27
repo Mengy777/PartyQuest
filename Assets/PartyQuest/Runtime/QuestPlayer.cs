@@ -28,6 +28,9 @@ namespace PartyQuest
         private Vector3 spawnPosition;
         private Quaternion spawnRotation;
         private Grabbable desktopHeld;
+        private TextMesh interactionHint;
+        private ComfortVignette vignette;
+        private float snapPulse;
 
         private void Awake()
         {
@@ -47,6 +50,19 @@ namespace PartyQuest
             camera.farClipPlane = 70f;
             camera.clearFlags = CameraClearFlags.Skybox;
             head.gameObject.AddComponent<AudioListener>();
+            vignette = new ComfortVignette(head);
+            var hintObject = new GameObject("Interaction hint");
+            hintObject.transform.SetParent(head, false);
+            hintObject.transform.localPosition = new Vector3(0, -0.25f, 0.9f);
+            interactionHint = hintObject.AddComponent<TextMesh>();
+            interactionHint.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            interactionHint.GetComponent<MeshRenderer>().sharedMaterial = interactionHint.font.material;
+            interactionHint.fontSize = 48;
+            interactionHint.characterSize = 0.013f;
+            interactionHint.anchor = TextAnchor.MiddleCenter;
+            interactionHint.alignment = TextAlignment.Center;
+            interactionHint.color = new Color(0.85f, 1f, 0.94f);
+            hintObject.SetActive(false);
 
             headPosition = Action("Head position", "<XRHMD>/centerEyePosition");
             headRotation = Action("Head rotation", "<XRHMD>/centerEyeRotation");
@@ -109,6 +125,8 @@ namespace PartyQuest
                 if (mapMenuAction.WasPressedThisFrame()) ToggleMapMenu();
                 if (mapMenu.IsOpen)
                 {
+                    vignette.Tick(0, ComfortSettings.VignetteEnabled);
+                    SetHint("");
                     left.Tick(mapMenu);
                     right.Tick(mapMenu);
                     return;
@@ -117,16 +135,29 @@ namespace PartyQuest
                 MovePlayer(stick, head.forward);
                 float yaw = turn.ReadValue<Vector2>().x;
                 if (Mathf.Abs(yaw) < 0.25f) snapReady = true;
-                if (snapReady && Mathf.Abs(yaw) > 0.7f)
+                if (ComfortSettings.SmoothTurn)
+                    transform.RotateAround(head.position, Vector3.up, yaw * 75f * Time.deltaTime);
+                else if (snapReady && Mathf.Abs(yaw) > 0.7f)
                 {
-                    transform.RotateAround(head.position, Vector3.up, Mathf.Sign(yaw) * 30f);
+                    transform.RotateAround(head.position, Vector3.up, Mathf.Sign(yaw) * ComfortSettings.SnapDegrees);
                     snapReady = false;
+                    snapPulse = 1f;
                 }
+                float motion = Mathf.Max(stick.magnitude, ComfortSettings.SmoothTurn ? Mathf.Abs(yaw) : 0f, snapPulse);
+                vignette.Tick(motion, ComfortSettings.VignetteEnabled);
+                snapPulse = Mathf.MoveTowards(snapPulse, 0f, Time.deltaTime * 3f);
                 left.Tick(mapMenu);
                 right.Tick(mapMenu);
-                if (teleport.WasPressedThisFrame() && Physics.Raycast(right.Pose.position, right.Pose.forward, out var hit, 12f, ~4, QueryTriggerInteraction.Ignore)
-                    && hit.collider.GetComponent<FloorSurface>() != null)
+                var hint = InteractionQueries.Hint(right.Pose.position, right.Pose.forward, true);
+                if (string.IsNullOrEmpty(hint)) hint = InteractionQueries.Hint(left.Pose.position, left.Pose.forward, true);
+                SetHint(hint);
+                if (ComfortSettings.TeleportEnabled && teleport.WasPressedThisFrame()
+                    && InteractionQueries.Raycast(right.Pose.position, right.Pose.forward, out var hit, 12f)
+                    && InteractionQueries.CanTeleport(hit, motor.radius, motor.height))
+                {
                     TeleportTo(hit.point);
+                    right.Pulse(0.35f, 0.06f);
+                }
             }
             else if (!Application.isMobilePlatform)
             {
@@ -163,6 +194,7 @@ namespace PartyQuest
                 }
                 if (mapMenu.IsOpen)
                 {
+                    SetHint("");
                     if (mouse.leftButton.wasPressedThisFrame || keyboard.eKey.wasPressedThisFrame)
                         mapMenu.SelectAt(head.position, head.forward);
                     return;
@@ -171,6 +203,7 @@ namespace PartyQuest
                     (keyboard.dKey.isPressed ? 1 : 0) - (keyboard.aKey.isPressed ? 1 : 0),
                     (keyboard.wKey.isPressed ? 1 : 0) - (keyboard.sKey.isPressed ? 1 : 0));
                 MovePlayer(input, head.forward);
+                SetHint(desktopHeld != null ? "F: Drop" : InteractionQueries.Hint(head.position, head.forward, false));
                 if (keyboard.eKey.wasPressedThisFrame)
                     TryDoor(head.position, head.forward);
                 if (keyboard.fKey.wasPressedThisFrame)
@@ -180,9 +213,9 @@ namespace PartyQuest
                         desktopHeld.Release(Vector3.zero);
                         desktopHeld = null;
                     }
-                    else if (Physics.Raycast(head.position, head.forward, out var pickup, 3f, ~4, QueryTriggerInteraction.Ignore))
+                    else
                     {
-                        var item = pickup.collider.GetComponentInParent<Grabbable>();
+                        var item = InteractionQueries.ItemAt(head.position, head.forward);
                         if (item != null && item.TryHold()) desktopHeld = item;
                     }
                 }
@@ -190,17 +223,29 @@ namespace PartyQuest
             }
         }
 
+        private void SetHint(string text)
+        {
+            if (interactionHint == null) return;
+            bool visible = !string.IsNullOrEmpty(text);
+            if (interactionHint.gameObject.activeSelf != visible) interactionHint.gameObject.SetActive(visible);
+            if (visible && interactionHint.text != text) interactionHint.text = text;
+        }
+
         private void ToggleMapMenu()
         {
             if (mapMenu.IsOpen) mapMenu.Close();
-            else mapMenu.Show(head, FindFirstObjectByType<HouseWorld>());
+            else
+            {
+                if (desktopHeld != null) { desktopHeld.Release(Vector3.zero); desktopHeld = null; }
+                mapMenu.Show(head, FindFirstObjectByType<HouseWorld>());
+            }
         }
 
         private void MovePlayer(Vector2 input, Vector3 forward)
         {
             forward = Vector3.ProjectOnPlane(forward, Vector3.up).normalized;
             var rightVector = Vector3.Cross(Vector3.up, forward);
-            var horizontal = Vector3.ClampMagnitude(forward * input.y + rightVector * input.x, 1) * 1.7f;
+            var horizontal = Vector3.ClampMagnitude(forward * input.y + rightVector * input.x, 1) * ComfortSettings.MoveSpeed;
             if (motor.isGrounded && verticalSpeed < 0) verticalSpeed = -1f;
             verticalSpeed += -9.81f * Time.deltaTime;
             motor.Move((horizontal + Vector3.up * verticalSpeed) * Time.deltaTime);
@@ -218,8 +263,7 @@ namespace PartyQuest
 
         private static void TryDoor(Vector3 origin, Vector3 direction)
         {
-            if (Physics.Raycast(origin, direction, out var hit, 3f, ~4, QueryTriggerInteraction.Ignore))
-                hit.collider.GetComponentInParent<DoorHinge>()?.Toggle();
+            InteractionQueries.DoorAt(origin, direction)?.Toggle();
         }
 
         private void OnGUI()
@@ -234,6 +278,7 @@ namespace PartyQuest
         {
             Application.onBeforeRender -= UpdateTrackedPoses;
             mapMenu.Close();
+            vignette?.Dispose();
             if (desktopHeld != null) desktopHeld.Release(Vector3.zero);
             left?.Dispose();
             right?.Dispose();
@@ -254,10 +299,12 @@ namespace PartyQuest
             private readonly GameObject beam;
             private readonly GameObject marker;
             private readonly bool canTeleport;
+            private readonly XRNode node;
             private Grabbable held;
             private Vector3 previous;
             private Vector3 velocity;
             private bool triggerDown;
+            private bool gripDown;
 
             public Hand(QuestPlayer player, string hand)
             {
@@ -272,6 +319,7 @@ namespace PartyQuest
                 visual = new ProceduralHand(Pose, hand == "RightHand");
                 visual.Root.SetActive(false);
                 canTeleport = hand == "RightHand";
+                node = canTeleport ? XRNode.RightHand : XRNode.LeftHand;
                 beam = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 beam.name = "Pointer beam";
                 beam.layer = 2;
@@ -305,33 +353,37 @@ namespace PartyQuest
                     if (held != null) { held.Release(Vector3.zero); held = null; }
                     if (pressing && !triggerDown) menu.SelectAt(Pose.position, Pose.forward);
                     triggerDown = pressing;
+                    gripDown = grip.ReadValue<float>() > 0.65f;
                     return;
                 }
                 float dt = Mathf.Max(Time.deltaTime, 0.001f);
                 velocity = Vector3.Lerp(velocity, (Pose.position - previous) / dt, 0.35f);
                 previous = Pose.position;
                 bool gripping = grip.ReadValue<float>() > 0.65f;
-                if (gripping && held == null)
+                if (gripping && !gripDown && held == null)
                 {
-                    var nearby = Physics.OverlapSphere(Pose.position, 0.24f, ~4, QueryTriggerInteraction.Ignore);
-                    Grabbable nearest = null;
-                    float distance = float.MaxValue;
-                    foreach (var collider in nearby)
-                    {
-                        var item = collider.GetComponentInParent<Grabbable>();
-                        if (item == null) continue;
-                        float d = Vector3.Distance(Pose.position, item.transform.position);
-                        if (d < distance) { nearest = item; distance = d; }
-                    }
-                    if (nearest != null && nearest.TryHold()) held = nearest;
+                    var nearest = InteractionQueries.NearestItem(Pose.position, 0.24f);
+                    if (nearest != null && nearest.TryHold()) { held = nearest; Pulse(0.35f, 0.05f); }
                 }
+                gripDown = gripping;
                 if (held != null)
                 {
                     if (gripping) held.Follow(Pose);
-                    else { held.Release(velocity); held = null; }
+                    else { held.Release(velocity); held = null; Pulse(0.18f, 0.035f); }
                 }
-                if (pressing && !triggerDown) TryDoor(Pose.position, Pose.forward);
+                if (pressing && !triggerDown)
+                {
+                    var door = InteractionQueries.DoorAt(Pose.position, Pose.forward);
+                    if (door != null) { door.Toggle(); Pulse(0.25f, 0.05f); }
+                }
                 triggerDown = pressing;
+            }
+
+            public void Pulse(float amplitude, float duration)
+            {
+                var device = UnityEngine.XR.InputDevices.GetDeviceAtXRNode(node);
+                if (device.isValid && device.TryGetHapticCapabilities(out var caps) && caps.supportsImpulse)
+                    device.SendHapticImpulse(0, amplitude, duration);
             }
 
             private void UpdatePointer()
@@ -343,7 +395,7 @@ namespace PartyQuest
                 {
                     length = Mathf.Max(0.01f, hit.distance);
                     point = hit.point;
-                    floor = hit.collider.GetComponent<FloorSurface>() != null;
+                    floor = canTeleport && ComfortSettings.TeleportEnabled && InteractionQueries.CanTeleport(hit);
                 }
                 beam.SetActive(true);
                 beam.transform.position = Pose.position + Pose.forward * (length * 0.5f);

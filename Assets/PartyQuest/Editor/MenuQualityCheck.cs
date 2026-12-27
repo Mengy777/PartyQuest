@@ -35,7 +35,8 @@ namespace PartyQuest.Editor
                 Physics.SyncTransforms();
                 CheckHit(camera, new Vector3(0, 0.115f, 0), "Base map");
                 CheckHit(camera, new Vector3(0, -0.085f, 0), "Winter DLC");
-                CheckHit(camera, new Vector3(0, -0.345f, 0), "Close");
+                CheckHit(camera, new Vector3(0, -0.265f, 0), "Comfort and items");
+                CheckHit(camera, new Vector3(0, -0.465f, 0), "Close");
                 Capture(camera, Path.Combine(directory, "menu.jpg"));
                 menu.Close();
 

@@ -109,7 +109,7 @@ namespace PartyQuest
                         mesh.RecalculateTangents();
                         mesh.RecalculateBounds();
                         var obj = new GameObject(name);
-                        obj.transform.SetParent(door || movable ? root.transform : staticRoot.transform, false);
+                        obj.transform.SetParent(door || movable || fridgePanel || cabinetPanel ? root.transform : staticRoot.transform, false);
                         if (door) obj.transform.localPosition = pivot;
                         if (fridgePanel)
                         {
@@ -198,6 +198,14 @@ namespace PartyQuest
                         {
                             var hinge = obj.AddComponent<DoorHinge>();
                             if (name.EndsWith("_R", StringComparison.OrdinalIgnoreCase)) hinge.SetDirection(-1f);
+                        }
+                        if (fridgePanel || cabinetPanel)
+                        {
+                            // These source panels have a hinge pivot and are closed by the rotations above.
+                            var hinge = obj.AddComponent<DoorHinge>();
+                            bool left = cabinetPanel && name.IndexOf("_L_", StringComparison.OrdinalIgnoreCase) >= 0;
+                            hinge.SetClosedRotation(left ? -90f : 90f);
+                            hinge.SetDirection(left ? 1f : -1f);
                         }
                     }
                 }

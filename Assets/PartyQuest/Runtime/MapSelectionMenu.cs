@@ -12,8 +12,12 @@ namespace PartyQuest
         private readonly List<LabelMesh> labels = new List<LabelMesh>();
         private readonly List<Material> materials = new List<Material>();
         private GameObject root;
-        private Collider baseButton, winterButton, closeButton;
+        private Collider baseButton, winterButton, closeButton, settingsButton, backButton;
+        private Collider speedButton, turnButton, teleportButton, vignetteButton, resetButton;
         private HouseWorld world;
+        private Transform menuHead;
+        private bool settingsPage;
+        private string status = "";
         private Font font;
         private Material textMaterial;
         private Shader shader;
@@ -25,6 +29,9 @@ namespace PartyQuest
         {
             if (IsOpen || currentWorld == null) return;
             world = currentWorld;
+            menuHead = head;
+            settingsPage = false;
+            status = "";
             Build(head, world.ActiveVariant, world.WinterAvailable);
         }
 
@@ -57,16 +64,32 @@ namespace PartyQuest
             var disabled = CreateMaterial(new Color(0.09f, 0.12f, 0.16f));
             var accent = CreateMaterial(new Color(0.15f, 0.70f, 0.61f));
             textMaterial = CreateMaterial(Color.white, true);
-            Box("Panel", Vector3.zero, new Vector3(1.38f, 0.94f, 0.035f), panel);
+            Box("Panel", Vector3.zero, new Vector3(1.38f, 1.08f, 0.035f), panel);
+            if (settingsPage)
+            {
+                Label("Comfort settings", new Vector3(0, 0.425f, -0.023f), 1.10f, 0.065f, Color.white);
+                Box("Divider", new Vector3(0, 0.345f, -0.025f), new Vector3(1.12f, 0.006f, 0.005f), accent);
+                speedButton = Button("Move speed: " + ComfortSettings.SpeedLabel, 0.27f, 1.12f, normal, Color.white, 0.10f);
+                turnButton = Button("Turn: " + ComfortSettings.TurnLabel, 0.15f, 1.12f, normal, Color.white, 0.10f);
+                teleportButton = Button("Teleport: " + ComfortSettings.TeleportLabel, 0.03f, 1.12f, normal, Color.white, 0.10f);
+                vignetteButton = Button("Comfort vignette: " + ComfortSettings.VignetteLabel, -0.09f, 1.12f, normal, Color.white, 0.10f);
+                resetButton = Button("Reset loose items", -0.21f, 1.12f, normal, Color.white, 0.10f);
+                Label(status, new Vector3(0, -0.30f, -0.024f), 1.10f, 0.038f, new Color(0.72f, 0.80f, 0.85f));
+                backButton = Button("Back", -0.44f, 0.48f, normal, Color.white, 0.095f, -0.29f);
+                closeButton = Button("Close", -0.44f, 0.48f, normal, Color.white, 0.095f, 0.29f);
+                RebuildLabels();
+                return;
+            }
             Label("Map selection", new Vector3(0, 0.345f, -0.023f), 1.10f, 0.071f, Color.white);
             Box("Divider", new Vector3(0, 0.255f, -0.025f), new Vector3(1.12f, 0.006f, 0.005f), accent);
             baseButton = Button("Base map", 0.115f, 1.12f, active == MapVariant.Base ? selected : normal, Color.white);
             winterButton = Button("Winter DLC", -0.085f, 1.12f,
                 !winterAvailable ? disabled : active == MapVariant.Winter ? selected : normal,
                 winterAvailable ? Color.white : new Color(0.70f, 0.75f, 0.80f));
+            settingsButton = Button("Comfort and items", -0.265f, 1.12f, normal, Color.white, 0.115f);
             Label(winterAvailable ? "Select with trigger" : "Winter content not installed",
-                new Vector3(0, -0.215f, -0.024f), 1.12f, 0.038f, new Color(0.72f, 0.80f, 0.85f));
-            closeButton = Button("Close", -0.345f, 0.48f, normal, Color.white, 0.105f);
+                new Vector3(0, -0.365f, -0.024f), 1.12f, 0.038f, new Color(0.72f, 0.80f, 0.85f));
+            closeButton = Button("Close", -0.465f, 0.48f, normal, Color.white, 0.09f);
             RebuildLabels();
         }
 
@@ -92,10 +115,10 @@ namespace PartyQuest
             return box;
         }
 
-        private Collider Button(string text, float y, float width, Material material, Color color, float height = 0.15f)
+        private Collider Button(string text, float y, float width, Material material, Color color, float height = 0.15f, float x = 0f)
         {
-            var box = Box(text, new Vector3(0, y, -0.037f), new Vector3(width, height, 0.028f), material);
-            Label(text, new Vector3(0, y, -0.055f), width * 0.86f, height * 0.42f, color);
+            var box = Box(text, new Vector3(x, y, -0.037f), new Vector3(width, height, 0.028f), material);
+            Label(text, new Vector3(x, y, -0.055f), width * 0.86f, height * 0.42f, color);
             return box.GetComponent<Collider>();
         }
 
@@ -139,8 +162,34 @@ namespace PartyQuest
             if (!IsOpen || world == null ||
                 !Physics.Raycast(origin, direction, out var hit, 5f, ~4, QueryTriggerInteraction.Ignore)) return;
             if (hit.collider == closeButton) { Close(); return; }
+            if (settingsPage)
+            {
+                if (hit.collider == backButton) { settingsPage = false; status = ""; }
+                else if (hit.collider == speedButton) ComfortSettings.CycleSpeed();
+                else if (hit.collider == turnButton) ComfortSettings.CycleTurn();
+                else if (hit.collider == teleportButton) ComfortSettings.ToggleTeleport();
+                else if (hit.collider == vignetteButton) ComfortSettings.ToggleVignette();
+                else if (hit.collider == resetButton) status = "Returned items: " + InteractionQueries.ResetLooseItems();
+                else return;
+                RebuildPage();
+                return;
+            }
+            if (hit.collider == settingsButton) { settingsPage = true; RebuildPage(); return; }
             if (hit.collider == baseButton) Choose(MapVariant.Base);
             else if (hit.collider == winterButton && world.WinterAvailable) Choose(MapVariant.Winter);
+        }
+
+        private void RebuildPage()
+        {
+            var currentWorld = world;
+            var head = menuHead;
+            var oldPosition = root.transform.position;
+            var oldRotation = root.transform.rotation;
+            ClearVisuals();
+            world = currentWorld;
+            menuHead = head;
+            Build(head, world.ActiveVariant, world.WinterAvailable);
+            if (root != null) root.transform.SetPositionAndRotation(oldPosition, oldRotation);
         }
 
         private void Choose(MapVariant variant)
@@ -152,14 +201,23 @@ namespace PartyQuest
 
         public void Close()
         {
+            ClearVisuals();
+            world = null;
+            menuHead = null;
+            settingsPage = false;
+            status = "";
+        }
+
+        private void ClearVisuals()
+        {
             Font.textureRebuilt -= OnFontRebuilt;
             foreach (var label in labels) Release(label.Mesh);
             labels.Clear();
             foreach (var material in materials) Release(material);
             materials.Clear();
+            if (root != null) root.SetActive(false);
             Release(root);
             root = null;
-            world = null;
             font = null;
             textMaterial = null;
             fontDirty = false;

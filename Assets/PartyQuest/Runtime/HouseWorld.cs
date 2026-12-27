@@ -104,6 +104,7 @@ namespace PartyQuest
     public sealed class DoorHinge : MonoBehaviour
     {
         private bool open;
+        public bool IsOpen => open;
         private float angle;
         private float direction = 1f;
         private float closedRotation;
@@ -141,9 +142,18 @@ namespace PartyQuest
         private Rigidbody body;
         private int originalLayer;
         private bool held;
+        private Vector3 homePosition;
+        private Quaternion homeRotation;
+        public bool IsHeld => held;
         private bool hasGripRotation;
         private Quaternion gripRotation;
-        private void Awake() { body = GetComponent<Rigidbody>(); originalLayer = gameObject.layer; }
+        private void Awake()
+        {
+            body = GetComponent<Rigidbody>();
+            originalLayer = gameObject.layer;
+            homePosition = transform.position;
+            homeRotation = transform.rotation;
+        }
 
         public bool TryHold()
         {
@@ -174,6 +184,22 @@ namespace PartyQuest
             gameObject.layer = originalLayer;
             body.isKinematic = false;
             body.linearVelocity = Vector3.ClampMagnitude(velocity, 6f);
+        }
+
+        public bool ResetToHome()
+        {
+            if (held || body == null) return false;
+            body.isKinematic = true;
+            body.position = homePosition;
+            body.rotation = homeRotation;
+            gameObject.layer = originalLayer;
+            return true;
+        }
+
+        private void FixedUpdate()
+        {
+            if (!held && body != null && !body.isKinematic && body.position.y < -8f)
+                ResetToHome();
         }
     }
 }

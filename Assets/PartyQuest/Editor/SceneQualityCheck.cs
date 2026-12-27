@@ -13,9 +13,15 @@ namespace PartyQuest.Editor
     {
         public static void RunMapChecks()
         {
+            RunRuntimeChecks();
+            Run();
+        }
+
+        public static void RunRuntimeChecks()
+        {
+            InteractionChecks.Run();
             CheckWalkability();
             VariantChecks.Run();
-            Run();
         }
 
         [MenuItem("PartyQuest/Check kitchen walkability")]
@@ -77,14 +83,14 @@ namespace PartyQuest.Editor
             if (fridge == null) throw new InvalidOperationException("Missing fridge.");
             foreach (string name in new[] { "SM_Door_Top", "SM_Door_Bottom" })
             {
-                var panel = environment.Find(name)?.GetComponent<Renderer>();
+                var panel = (name == "SM_Door_Top" ? environment.parent : environment).Find(name)?.GetComponent<Renderer>();
                 if (panel == null || Vector3.Distance(fridge.bounds.ClosestPoint(panel.bounds.center),
                     panel.bounds.center) > 0.4f)
                     throw new InvalidOperationException("Fridge panel is detached: " + name);
             }
             foreach (string name in new[] { "CabinetDoor_TopNarrow_L_LP", "CabinetDoor_TopNarrow_R_LP" })
             {
-                var panel = environment.Find(name)?.GetComponent<Renderer>();
+                var panel = environment.parent.Find(name)?.GetComponent<Renderer>();
                 if (panel == null || panel.bounds.size.x < panel.bounds.size.z * 2f)
                     throw new InvalidOperationException("Cabinet panel is open: " + name);
             }
@@ -282,7 +288,7 @@ namespace PartyQuest.Editor
                 throw new InvalidOperationException("Could not load the exported map.");
             int doors = root.GetComponentsInChildren<DoorHinge>().Length;
             int pickups = root.GetComponentsInChildren<Grabbable>().Length;
-            if (doors != 3 || pickups < 1) throw new InvalidOperationException("Scene interactions are missing.");
+            if (doors < 6 || pickups < 1) throw new InvalidOperationException("Scene interactions are missing.");
             var gazebo = root.transform.Find("House Party environment/Static environment/LP_Gazebo");
             var rug = root.transform.Find("House Party environment/Static environment/Gazebo Rug");
             if (gazebo == null || gazebo.GetComponent<MeshCollider>() == null || rug == null)
