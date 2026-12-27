@@ -107,11 +107,6 @@ namespace PartyQuest
                         if (movable) obj.transform.localPosition = objectCenter;
                         if (category == 7 && IsGardenPlant(name))
                             ClearHouseVegetation(obj.transform, mesh.bounds);
-                        if (name == "InteriorDoorTemplate")
-                        {
-                            obj.SetActive(false);
-                            continue;
-                        }
                         obj.AddComponent<MeshFilter>().sharedMesh = mesh;
                         obj.AddComponent<MeshRenderer>().sharedMaterials = materials;
                         if (name.Equals("FrontDoor_Door", StringComparison.OrdinalIgnoreCase)) frontDoorObject = obj;
@@ -247,7 +242,7 @@ namespace PartyQuest
             name = name.ToLowerInvariant();
             return name.Contains("sofa") || name.Contains("couch") || name.Contains("chair") ||
                 name.Contains("bed") || name.Contains("desk") || name.Contains("table") ||
-                name.Contains("cabinet") || name.Contains("shelf") || name.Contains("fridge") ||
+                name.Contains("cabinet") || name.Contains("drawer") || name.Contains("shelf") || name.Contains("fridge") ||
                 name.Contains("counter") || name.Contains("dresser") || name.Contains("sink") ||
                 name.Contains("armchair") || name.Contains("kitchen") || name.Contains("bathtub") || name.Contains("toilet");
         }

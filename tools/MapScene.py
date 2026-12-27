@@ -13,14 +13,17 @@ from MapMaterials import SceneMaterials
 
 # Ordinary architectural pieces, furniture and landscaping only.
 EXTRA = (
+    (0, r"lp_gazebo"),
     (0, r"(?:bathroom|bedroom|livingroom|kitchen|exterior|interior|walltiles)(?:walls|_hole?y|_solid)?|walltiles_(?:holey|solid)|(?:fence(?:dark)?_backyard_tile|behindbackyardfence|fence_hatchhole|fencemovable)(?:[ _]?[0-9]+)?"),
     (1, r"(?:bathroom|bedroom|livingroom|kitchen)floor|ground|groundescapehatch|terrain_close|cb_environment_floor"),
     (2, r"roof"),
     (4, r"window_broken_[0-9]+"),
     (5, r"(?:doorframe[a-z_0-9]*|interiordoorframe|doorexternal|doorinside|doorslide(?:_glass)?_[lr]|entrydoor|frontdoor_post|frontdoorwayconnector|outdoorsliderconnector|sm_door_(?:bottom|top)|cabinetdoor_(?:topnarrow)_[lr]_lp)"),
     (6, r"(?:porch_stool|garage(?:box(?:[abc]|cap[ab]|empty[ab]|filled_lod0|small[ab]|smallemptyb|smallfilled_lod0)?|shelfa_lod0|table_mdl|connector|threshold|cabinets)|toilet(?:_closed)?|toiletpaper|toilettable|bathtub(?:_long)?|doormat|kitchenborder|shelf1_a|clock(?:_glass|_lod0)|wallclock_modern_0001|lamp3_on|lightbulb|airvent(?: (?:downstairs|upstairs)guestbathroom)?|lp_kitchen_[a-h]_mdl|tableset_(?:wooddish|water|vase|coffe|paperbag|candle))"),
+    (7, r"lp_path_lining_[1-4]"),
     (7, r"(?:background_(?:house_[ab]|bush_6x)|tree_(?:billboard|background)|treesmall_static|tree_groundplane|grass|grassbigdetail01|bush_nut_02|plant_(?:bush(?:_b)?|hedgebush|treebush)|bushes|lamp_street_high)"),
-    (1, r"wooddeck|lp_path|pathway_spline_(?:gazebo__path|hottub_path)_prefab"),
+    (1, r"gazebo rug|wooddeck|lp_path|pathway_spline_(?:gazebo__path|hottub_path)_prefab"),
+    (6, r"coffeetable|drawer(?:_?[abc])?|lamppoint|lampwall_noshadow|trashbag"),
     (6, r"carpetround_(?:blue|orange)|computer|fireplace|tvstand_mdl"),
     (7, r"f_grass_(?:plain|buttercup|daisy)_lod0|spurgegrasssdetail0[12]|chamomileflowersdetail02|blindnessflowersdetail01|lp_(?:path_lining|rocks_[123]_prefab|gardenlight)|tree_trunk_in_yard|terrain_distance(?:_[0-9]+)?|lantern(?:_glass)?"),
     (7, r"fernsminidetail01|mhep_firepit01(?:_lid)?"),
@@ -33,7 +36,9 @@ EXTRA = (
 
 
 def classify(name, original):
-    if original.EXCLUDE.search(name) or re.search(r"lod[1-9]|shadow|helper|blocker|reflection|collider|trigger|light leak", name, re.I):
+    if original.EXCLUDE.search(name) or re.search(r"lod[1-9]|helper|blocker|reflection|collider|trigger|light leak", name, re.I):
+        return None
+    if "shadow" in name.lower() and not re.fullmatch(r"lampwall_noshadow(?: \([0-9]+\))?", name, re.I):
         return None
     n = re.sub(r" \([0-9]+\)$", "", name.lower())
     n = re.sub(r" [0-9]+$", "", n)
@@ -139,21 +144,8 @@ def export_scene(data: Path, output: Path, scene_dir: Path, original):
                 if not verts or not all(math.isfinite(x) and abs(x) < 10000 for v in verts for x in v):
                     raise ValueError("Invalid vertices")
                 center = tuple((min(v[i] for v in verts) + max(v[i] for v in verts)) * 0.5 for i in range(3))
-                door_template = False
                 if not (-35 <= center[0] <= 35 and -5 <= center[1] <= 14 and -35 <= center[2] <= 35):
-                    if name != "Door" or not (45 < center[0] < 49 and -30 < center[1] < -25):
-                        continue
-                    parent = transform.m_Father
-                    while parent and parent.m_PathID:
-                        tr = parent.deref().read()
-                        if tr.m_GameObject.deref().read().m_Name == "InteriorDoor_Bedroom":
-                            door_template = True
-                            break
-                        parent = tr.m_Father
-                    if not door_template:
-                        continue
-                    name = "InteriorDoorTemplate"
-                    verts = [tuple(v[i] - center[i] for i in range(3)) for v in verts]
+                    continue
                 remap = {old: new for new, old in enumerate(used)}
                 normals = handler.m_Normals
                 uv = handler.m_UV0
@@ -162,7 +154,7 @@ def export_scene(data: Path, output: Path, scene_dir: Path, original):
                 has_uv = bool(uv) and len(uv) == len(handler.m_Vertices)
                 has_uv2 = bool(uv2) and len(uv2) == len(handler.m_Vertices)
                 light = int(getattr(renderer, "m_LightmapIndex", 65535))
-                if door_template or not has_uv2 or not 0 <= light < len(settings.m_Lightmaps):
+                if not has_uv2 or not 0 <= light < len(settings.m_Lightmaps):
                     light = -1
                 st = getattr(renderer, "m_LightmapTilingOffset", None)
                 mirrored = sum(1 for _, _, s in transforms for x in s if x < 0) % 2 == 1
@@ -171,7 +163,7 @@ def export_scene(data: Path, output: Path, scene_dir: Path, original):
                 for si in range(len(subs)):
                     ptr = material_ptrs[min(si, len(material_ptrs) - 1)] if material_ptrs else None
                     sub_materials.append(materials.material(ptr))
-                pivot = (0, 0, 0) if door_template else original.position((0, 0, 0), original.chain(transform))
+                pivot = original.position((0, 0, 0), original.chain(transform))
                 encoded = name.encode("utf8")
                 f.write(struct.pack("<H", len(encoded)))
                 f.write(encoded)

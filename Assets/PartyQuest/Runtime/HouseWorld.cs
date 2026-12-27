@@ -6,8 +6,6 @@ namespace PartyQuest
 {
     public sealed class HouseWorld : MonoBehaviour
     {
-        public const string BuildId = "1.3 House and hands";
-
         public MapVariant ActiveVariant { get; private set; } = MapVariant.Base;
         public bool WinterAvailable { get; private set; }
 
@@ -41,14 +39,14 @@ namespace PartyQuest
             bool loaded = ImportedHouse.TryCreate(transform, out var spawn, out var facing);
             if (!loaded)
             {
-                Debug.LogError("PartyQuest " + BuildId + ": map loading failed.");
+                Debug.LogError("PartyQuest: map loading failed.");
                 spawn = Vector3.zero;
                 facing = Quaternion.identity;
                 var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 floor.name = "Error screen floor";
                 floor.transform.position = new Vector3(0, -0.12f, 0);
                 floor.transform.localScale = new Vector3(8, 0.24f, 8);
-                AddText(transform, "PartyQuest 1.3\nMap could not be loaded", new Vector3(0, 1.6f, 2.5f), 0.10f);
+                AddText(transform, "PartyQuest\nMap could not be loaded", new Vector3(0, 1.6f, 2.5f), 0.10f);
             }
 
             var winter = WinterContent.Load();
@@ -72,10 +70,10 @@ namespace PartyQuest
                 var head = player.transform.Find("Head");
                 if (head != null)
                 {
-                    var notice = AddText(head, "PartyQuest " + BuildId + " | Y: maps", new Vector3(0, -0.42f, 1.5f), 0.015f);
+                    var notice = AddText(head, "PartyQuest | Y: maps", new Vector3(0, -0.42f, 1.5f), 0.015f);
                     Destroy(notice, 8f);
                 }
-                Debug.Log("PartyQuest " + BuildId + ": textured scene ready.");
+                Debug.Log("PartyQuest: textured scene ready.");
             }
         }
 

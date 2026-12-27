@@ -10,8 +10,21 @@ namespace PartyQuest.Editor
     {
         public static void Run()
         {
-            if (Application.isBatchMode) QualitySettings.globalTextureMipmapLimit = 2;
-            string directory = Path.GetFullPath(".cache/previews/1.3");
+            int previousMipmapLimit = QualitySettings.globalTextureMipmapLimit;
+            try
+            {
+                if (Application.isBatchMode) QualitySettings.globalTextureMipmapLimit = 2;
+                RunPreview();
+            }
+            finally
+            {
+                QualitySettings.globalTextureMipmapLimit = previousMipmapLimit;
+            }
+        }
+
+        private static void RunPreview()
+        {
+            string directory = Path.GetFullPath(".cache/previews/current");
             Directory.CreateDirectory(directory);
             var sky = Resources.Load<Shader>("PartyQuestNightSky");
             if (sky == null || !sky.isSupported) throw new InvalidOperationException("Night sky shader is unavailable.");
@@ -25,6 +38,11 @@ namespace PartyQuest.Editor
             int doors = root.GetComponentsInChildren<DoorHinge>().Length;
             int pickups = root.GetComponentsInChildren<Grabbable>().Length;
             if (doors != 3 || pickups < 1) throw new InvalidOperationException("Scene interactions are missing.");
+            var gazebo = root.transform.Find("House Party environment/Static environment/LP_Gazebo");
+            var rug = root.transform.Find("House Party environment/Static environment/Gazebo Rug");
+            if (gazebo == null || gazebo.GetComponent<MeshCollider>() == null || rug == null)
+                throw new InvalidOperationException("Garden gazebo or its collision is missing.");
+
             Debug.Log($"PartyQuest preview environment loaded. Doors: {doors}, pickups: {pickups}.");
             var cameraObject = new GameObject("Preview camera");
             var camera = cameraObject.AddComponent<Camera>();
@@ -42,6 +60,7 @@ namespace PartyQuest.Editor
                 Capture(camera, target, pixels, directory, "kitchen", new Vector3(3.7f, 1.7f, 0.9f), new Vector3(0.1f, 1.6f, -5f));
                 Capture(camera, target, pixels, directory, "backyard", new Vector3(1.5f, 1.7f, -5.8f), new Vector3(3, 1.4f, -12));
                 Capture(camera, target, pixels, directory, "garden", new Vector3(7, 1.7f, -7.5f), new Vector3(6, 1, -13));
+                Capture(camera, target, pixels, directory, "gazebo", new Vector3(9.5f, 1.8f, -12f), new Vector3(12.5f, 1.5f, -15.3f));
                 Capture(camera, target, pixels, directory, "front", new Vector3(0.8f, 1.7f, 7.3f), new Vector3(1, 1.5f, 4.7f));
                 Capture(camera, target, pixels, directory, "door", new Vector3(3.9f, 1.7f, -1.4f), new Vector3(5.3f, 1.5f, -1.4f));
                 Debug.Log("PartyQuest scene previews written to " + directory);

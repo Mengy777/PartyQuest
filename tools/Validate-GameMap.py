@@ -59,11 +59,15 @@ def validate(path):
             counts[NAMES[category]] += 1
         if stream.read(1) or not all(counts[k] for k in ("walls", "floors", "stairs")):
             raise ValueError("Incomplete scene or trailing data")
-    required = ("frontdoor_door", "doorframea", "doorframeb", "interiordoortemplate",
-                "house_exterior_lod0", "wooddeck", "lp_path", "f_grass_plain_lod0")
+    required = ("frontdoor_door", "doorframea", "doorframeb",
+                "house_exterior_lod0", "wooddeck", "lp_path", "f_grass_plain_lod0",
+                "lp_gazebo", "gazebo rug", "lp_path_lining_", "coffeetable", "drawera")
     missing = [name for name in required if not any(n.startswith(name) for n in names)]
     if missing:
         raise ValueError("Missing house or yard objects: " + ", ".join(missing))
+    lining = sum(v for k, v in names.items() if k.startswith("lp_path_lining_"))
+    if lining < 100:
+        raise ValueError("Incomplete garden path edging: " + str(lining))
     prefix = "PartyQuestMap/SceneV3/"
     for i in referenced:
         for key in ("base", "normal", "mask", "emissionMap"):

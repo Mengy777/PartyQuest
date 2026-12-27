@@ -16,7 +16,7 @@ namespace PartyQuest.Editor
         [MenuItem("PartyQuest/Check menu and hand previews")]
         public static void Run()
         {
-            string directory = Path.GetFullPath(".cache/previews/1.3");
+            string directory = Path.GetFullPath(".cache/previews/current");
             Directory.CreateDirectory(directory);
             var cameraObject = new GameObject("Quality camera");
             var camera = cameraObject.AddComponent<Camera>();

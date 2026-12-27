@@ -45,8 +45,8 @@ namespace PartyQuest.Editor
             PlayerSettings.colorSpace = ColorSpace.Linear;
             PlayerSettings.companyName = "PartyQuest";
             PlayerSettings.productName = "PartyQuest";
-            PlayerSettings.bundleVersion = "1.3";
-            PlayerSettings.Android.bundleVersionCode = 4;
+            PlayerSettings.bundleVersion = "PartyQuest";
+            PlayerSettings.Android.bundleVersionCode = 5;
             PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "org.partyquest.vr");
             PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
@@ -163,7 +163,7 @@ namespace PartyQuest.Editor
             try
             {
                 EditorUserBuildSettings.exportAsGoogleAndroidProject = true;
-                string output = Path.GetFullPath(".cache/android-export-" + PlayerSettings.bundleVersion);
+                string output = Path.GetFullPath(".cache/android-export-current");
                 var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
                 {
                     scenes = new[] { ScenePath },
