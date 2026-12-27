@@ -24,6 +24,21 @@ namespace PartyQuest.Editor
             VariantChecks.Run();
         }
 
+        public static void CheckGazebo()
+        {
+            var root = new GameObject("Gazebo check");
+            try
+            {
+                if (!ImportedHouse.TryCreate(root.transform, out _, out _, false))
+                    throw new InvalidOperationException("Could not load the map.");
+                Physics.SyncTransforms();
+                SimulateWalk("gazebo", new[] {
+                    new Vector3(9.3f, 0.02f, -15.4f), new Vector3(11.5f, 0.30f, -15.4f)
+                }, 0.30f);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
         [MenuItem("PartyQuest/Check kitchen walkability")]
         public static void CheckWalkability()
         {
@@ -35,6 +50,7 @@ namespace PartyQuest.Editor
                 if (!ImportedHouse.TryCreate(root.transform, out _, out _, false))
                     throw new InvalidOperationException("Could not load the map.");
                 Physics.SyncTransforms();
+                CheckShellEnvelope(root.transform);
                 CheckKitchenParts(root.transform);
                 // Walk through the kitchen entrance and into the room at player height.
                 var route = new[] {
@@ -66,6 +82,10 @@ namespace PartyQuest.Editor
                     new Vector3(-0.75f, 0.24f, 4.3f),
                     new Vector3(-0.75f, 3.47f, -0.35f)
                 }, 3.47f);
+                SimulateWalk("gazebo", new[] {
+                    new Vector3(9.3f, 0.02f, -15.4f),
+                    new Vector3(11.5f, 0.30f, -15.4f)
+                }, 0.30f);
                 Debug.Log("PartyQuest kitchen walkability passed.");
             }
             finally
@@ -73,6 +93,28 @@ namespace PartyQuest.Editor
                 UnityEngine.Object.DestroyImmediate(root);
                 QualitySettings.globalTextureMipmapLimit = previousMipmapLimit;
             }
+        }
+
+        private static void CheckShellEnvelope(Transform root)
+        {
+            var shell = root.Find("House Party environment/Static environment/House_exterior_LOD0");
+            var outer = shell != null ? shell.GetComponent<MeshCollider>() : null;
+            var inner = shell != null ? shell.Find("House shell interior collision")?.GetComponent<MeshCollider>() : null;
+            if (outer == null || inner == null) throw new InvalidOperationException("House shell collision is missing.");
+            // The shell must cover the upper wall while leaving both door openings clear.
+            var wallRay = new Ray(new Vector3(8.5f, 6.4f, -3f), Vector3.back);
+            if (!inner.Raycast(wallRay, out _, 2.2f))
+                throw new InvalidOperationException("Upper-storey shell has an interior gap.");
+            var openings = new[] {
+                new Ray(new Vector3(0.9f, 1.5f, 4f), Vector3.forward),
+                new Ray(new Vector3(0.9f, 1.5f, 6f), Vector3.back),
+                new Ray(new Vector3(0.1f, 1.5f, -3.8f), Vector3.back),
+                new Ray(new Vector3(0.1f, 1.5f, -5.8f), Vector3.forward)
+            };
+            foreach (var ray in openings)
+                if (outer.Raycast(ray, out _, 2f) || inner.Raycast(ray, out _, 2f))
+                    throw new InvalidOperationException("House shell blocks a doorway.");
+            Debug.Log("PartyQuest shell collision and doorway checks passed.");
         }
 
         private static void CheckKitchenParts(Transform root)
@@ -139,7 +181,7 @@ namespace PartyQuest.Editor
                 motor.height = 1.7f;
                 motor.radius = 0.22f;
                 motor.center = new Vector3(0, 0.85f, 0);
-                motor.stepOffset = 0.25f;
+                motor.stepOffset = QuestPlayer.StepHeight;
                 Physics.SyncTransforms();
                 for (int segment = 1; segment < route.Length; segment++)
                 {
@@ -152,6 +194,17 @@ namespace PartyQuest.Editor
                         motor.Move(horizontal + Vector3.down * (1.16f / 60f));
                     }
                     var distance = Vector3.ProjectOnPlane(goal - player.transform.position, Vector3.up).magnitude;
+                    if (distance > 0.15f)
+                    {
+                        var at = player.transform.position;
+                        var direction = Vector3.ProjectOnPlane(goal - at, Vector3.up).normalized;
+                        foreach (var hit in Physics.CapsuleCastAll(at + Vector3.up * 0.28f,
+                            at + Vector3.up * 1.45f, 0.19f, direction, 0.8f, ~0, QueryTriggerInteraction.Ignore))
+                            Debug.LogWarning("Walk blocker " + hit.collider.name + " at " + hit.point + " normal " + hit.normal);
+                        foreach (var hit in Physics.OverlapCapsule(at + direction * 0.3f + Vector3.up * 0.28f,
+                            at + direction * 0.3f + Vector3.up * 1.45f, 0.19f, ~0, QueryTriggerInteraction.Ignore))
+                            Debug.LogWarning("Walk overlap " + hit.name);
+                    }
                     if (distance > 0.15f)
                         throw new InvalidOperationException(label + " walk stopped at " + player.transform.position +
                             " before " + goal + " (distance " + distance + ").");
@@ -291,6 +344,10 @@ namespace PartyQuest.Editor
             if (doors < 6 || pickups < 1) throw new InvalidOperationException("Scene interactions are missing.");
             var gazebo = root.transform.Find("House Party environment/Static environment/LP_Gazebo");
             var rug = root.transform.Find("House Party environment/Static environment/Gazebo Rug");
+            var shell = root.transform.Find("House Party environment/Static environment/House_exterior_LOD0");
+            if (SystemInfo.supports3DTextures && (shell == null ||
+                !Array.Exists(shell.GetComponent<Renderer>().sharedMaterials, m => m.GetFloat("_HasInteriorBacking") > 0.5f)))
+                throw new InvalidOperationException("Interior wall backing is missing.");
             if (gazebo == null || gazebo.GetComponent<MeshCollider>() == null || rug == null)
                 throw new InvalidOperationException("Garden gazebo or its collision is missing.");
 

@@ -8,6 +8,8 @@
 
 Локальный импорт восстанавливает сетки, подмеши, UV, основные текстуры, карты нормалей, масок и свечения, а также запечённое освещение выбранных статических объектов. Импорт включает геометрию дома и двора, беседку, обрамление дорожек и атласы освещения.
 
+Оболочка дома отображается с обеих сторон. Внутренние поверхности, открывающиеся в местах швов, получают подложку по цвету и освещению ближайших стен. Коллизии оболочки работают с обеих сторон, а беседка использует исходную геометрию для столкновений. Уличное освещение приближённо рассчитывается по расположению и цвету стационарных ламп локальной сцены на трёх высотах. Световое поле не учитывает тени от предметов.
+
 Поддерживаются перемещение, поворот, телепортация, взаимодействие с дверями и частью небольших предметов. Верхние кухонные дверцы можно открывать триггером. Подсказки показывают доступное действие, а контроллеры дают короткий тактильный отклик. Предметы, упавшие за пределы карты, возвращаются на исходное место. Игровые сценарии, персонажи, звук и анимации не импортируются. Освещение и прозрачность приближены шейдером для Quest. Точное визуальное совпадение с HDRP и полнота всей сцены требуют проверки в гарнитуре.
 
 ## Подготовка
@@ -17,10 +19,20 @@
 ```powershell
 . .\tools\Unity-Environment.ps1
 $env:PYTHONDONTWRITEBYTECODE = '1'
-python -B -m pip install --no-compile --cache-dir .\.cache\pip --target .\.tools\python-libs 'UnityPy==1.21.3' 'imagecodecs==2025.3.30'
+python -B -m pip install --no-compile --cache-dir .\.cache\pip --target .\.tools\python-libs 'UnityPy==1.21.3' 'imagecodecs==2025.3.30' 'scipy==1.15.3'
 python -B .\tools\Export-GameMap.py --data 'D:\Games\0\House Party\HouseParty_Data'
 python -B .\tools\Validate-GameMap.py
 ```
+
+Экспорт карты также создаёт три локальные карты уличного освещения и объёмную подложку для стен. Их можно обновить отдельно.
+
+```powershell
+python -B .\tools\Export-OutdoorLighting.py --data 'D:\Games\0\House Party\HouseParty_Data'
+python -B .\tools\Export-InteriorBacking.py
+python -B .\tools\Audit-SceneEnvelope.py --shell-only --probe front-entry --probe patio-entry
+```
+
+Проверка оболочки записывает результаты лучевых проб в `.cache/coverage/envelopes`. Она читает экспортированную геометрию и не меняет исходную игру.
 
 Импорт заменяет сгенерированную папку SceneV3 и файл house.bytes в Assets/LocalGame/Resources/PartyQuestMap. Все эти данные исключены из Git. Для другой версии игры результаты могут отличаться.
 
@@ -54,7 +66,7 @@ python -B .\tools\Export-WinterMap.py --data 'D:\Games\0\House Party\HouseParty_
 
 ## Проверки
 
-Метод `PartyQuest.Editor.SceneQualityCheck.RunRuntimeChecks` проверяет взаимодействия, свободный и заблокированный выход для телепортации, возврат предметов, проход на кухню, лестницу и варианты карты. Для проверки изображения в редакторе доступны `PartyQuest.Editor.SceneQualityCheck.Run` и `PartyQuest.Editor.MenuQualityCheck.Run`. Скриншоты сохраняются в `.cache/previews/current`.
+Метод `PartyQuest.Editor.SceneQualityCheck.RunRuntimeChecks` проверяет взаимодействия, свободный и заблокированный выход для телепортации, возврат предметов, проходы на кухню, по лестнице и в беседку, коллизии оболочки и дверные проёмы, а также варианты карты. Для проверки изображения в редакторе доступны `PartyQuest.Editor.SceneQualityCheck.Run` и `PartyQuest.Editor.MenuQualityCheck.Run`. Скриншоты сохраняются в `.cache/previews/current`.
 
 Если упаковка Gradle задерживается, можно экспортировать Android-проект через метод PartyQuest.Editor.ProjectSetup.ExportQuestProject. Скрипты tools/Compile-QuestExport.ps1 и tools/Pack-QuestExport.py позволяют собрать IL2CPP и упаковать экспорт с существующим APK той же конфигурации Android. Упаковка требует локального ключа подписи и инструментов Android SDK. Скрипт tools/Build-QuestExport.ps1 выполняет эти этапы вместе.
 

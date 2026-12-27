@@ -188,10 +188,16 @@ namespace PartyQuest
                                 collider.sharedMesh = mesh;
                             }
                         }
-                        else if (category != 7)
+                        else if (name.Equals("House_exterior_LOD0", StringComparison.OrdinalIgnoreCase))
+                        {
+                            AddShellCollision(obj, mesh, lifetime);
+                        }
+                        else if (category != 7 || name.Equals("LP_Gazebo", StringComparison.OrdinalIgnoreCase))
                         {
                             var collider = obj.AddComponent<MeshCollider>();
                             collider.sharedMesh = mesh;
+                            if (name.Equals("LP_Gazebo", StringComparison.OrdinalIgnoreCase))
+                                AddGazeboEntry(obj, mesh.bounds, lifetime);
                         }
                         if (category == 1 || category == 3) obj.AddComponent<FloorSurface>();
                         if (door && bounds.SqrDistance(Vector3.zero) < 0.25f)
@@ -240,6 +246,48 @@ namespace PartyQuest
                 appearance?.Dispose();
                 return false;
             }
+        }
+
+        private static void AddShellCollision(GameObject shell, Mesh mesh, SceneAppearanceLifetime lifetime)
+        {
+            // MeshCollider triangles are one-sided. Keep both faces solid so the
+            // player cannot leave through the shell from either direction.
+            shell.AddComponent<MeshCollider>().sharedMesh = mesh;
+            var triangles = mesh.triangles;
+            for (int i = 0; i < triangles.Length; i += 3)
+            {
+                int swap = triangles[i + 1];
+                triangles[i + 1] = triangles[i + 2];
+                triangles[i + 2] = swap;
+            }
+            var innerMesh = new Mesh { name = "House shell interior collision" };
+            innerMesh.vertices = mesh.vertices;
+            innerMesh.triangles = triangles;
+            innerMesh.RecalculateBounds();
+            lifetime.meshes.Add(innerMesh);
+            var inner = new GameObject("House shell interior collision");
+            inner.transform.SetParent(shell.transform, false);
+            inner.AddComponent<MeshCollider>().sharedMesh = innerMesh;
+        }
+
+        private static void AddGazeboEntry(GameObject gazebo, Bounds bounds, SceneAppearanceLifetime lifetime)
+        {
+            // The open side faces the garden path. The other edges have railings.
+            // Bridge the deck's stepped lip for the character controller.
+            float back = bounds.min.z + 0.8f, front = bounds.max.z - 1.8f;
+            float edge = bounds.min.x;
+            var rampMesh = new Mesh { name = "Gazebo entrance slope" };
+            rampMesh.vertices = new[] {
+                new Vector3(edge - 0.6f, -0.02f, back), new Vector3(edge - 0.6f, -0.02f, front),
+                new Vector3(edge + 0.35f, 0.305f, front), new Vector3(edge + 0.35f, 0.305f, back)
+            };
+            rampMesh.triangles = new[] { 0, 1, 2, 0, 2, 3 };
+            rampMesh.RecalculateBounds();
+            lifetime.meshes.Add(rampMesh);
+            var ramp = new GameObject("Gazebo entrance collision");
+            ramp.transform.SetParent(gazebo.transform, false);
+            ramp.AddComponent<MeshCollider>().sharedMesh = rampMesh;
+            ramp.AddComponent<FloorSurface>();
         }
 
         private static void CloseFrontDoor(GameObject door, Bounds frame)

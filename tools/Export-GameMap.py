@@ -6,6 +6,7 @@ which is excluded from Git. No audio, scripts, characters or animations are expo
 from __future__ import annotations
 
 import argparse
+import importlib
 import math
 from pathlib import Path
 import re
@@ -115,6 +116,11 @@ def export(data, output):
         temporary_map = output.with_suffix(".tmp")
         shutil.copyfile(stage / "house.bytes", temporary_map)
         temporary_map.replace(output)
+        # Outdoor light fields use only fixed lamps from the same local scene.
+        lighting = importlib.import_module("Export-OutdoorLighting")
+        lighting.bake(lighting.collect(data / "level4"), output.parent)
+        backing = importlib.import_module("Export-InteriorBacking")
+        backing.bake(output, output.parent / "InteriorBacking.bytes")
 
 def main():
     parser = argparse.ArgumentParser()

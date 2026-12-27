@@ -8,6 +8,7 @@ namespace PartyQuest
 {
     public sealed class QuestPlayer : MonoBehaviour
     {
+        public const float StepHeight = 0.35f;
         private CharacterController motor;
         private Transform head;
         private Hand left;
@@ -40,7 +41,7 @@ namespace PartyQuest
             motor.height = 1.7f;
             motor.radius = 0.22f;
             motor.center = new Vector3(0, 0.85f, 0);
-            motor.stepOffset = 0.25f;
+            motor.stepOffset = StepHeight;
 
             head = new GameObject("Head").transform;
             head.SetParent(transform, false);

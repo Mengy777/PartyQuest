@@ -24,6 +24,13 @@ Shader "PartyQuest/Surface"
         _HasBakedLight ("Has baked light", Float) = 0
         _HasDirection ("Has direction", Float) = 0
         _NightOutside ("Night exterior", Float) = 0
+        _InteriorShell ("Interior shell backing", Float) = 0
+        _HasInteriorBacking ("Interior backing volume", Float) = 0
+        _InteriorBacking ("Interior backing", 3D) = "white" {}
+        _HasOutdoorLight ("Outdoor light field", Float) = 0
+        _OutdoorLightLow ("Outdoor light at ground", 2D) = "black" {}
+        _OutdoorLightMiddle ("Outdoor light at middle height", 2D) = "black" {}
+        _OutdoorLightHigh ("Outdoor light at upper height", 2D) = "black" {}
         _FloorPattern ("Floor pattern", Float) = 0
         _SurfaceExposure ("Surface exposure", Float) = 1
         _SurfaceTint ("Surface tint", Vector) = (1,1,1,1)
@@ -48,10 +55,12 @@ Shader "PartyQuest/Surface"
             #include "UnityCG.cginc"
 
             sampler2D _BaseMap, _NormalMap, _MaskMap, _EmissionMap, _BakedLight, _BakedDirection;
+            sampler2D _OutdoorLightLow, _OutdoorLightMiddle, _OutdoorLightHigh;
+            sampler3D _InteriorBacking;
             float4 _Color, _BaseST, _NormalST, _MaskST, _EmissionST, _EmissionColor;
             float _NormalScale, _Metallic, _Smoothness, _Cutoff;
             float _HasNormal, _HasMask, _HasBakedLight, _HasDirection, _FloorPattern, _HasEmissionMap, _NightOutside;
-            float _SurfaceExposure;
+            float _SurfaceExposure, _InteriorShell, _HasOutdoorLight, _HasInteriorBacking;
             float4 _SurfaceTint;
 
             float3 filmic(float3 x)
@@ -106,6 +115,28 @@ Shader "PartyQuest/Surface"
                     n = normalize(tangent * mapped.x + bitangent * mapped.y + n * mapped.z);
                 }
                 if (face < 0) n = -n;
+                // The exterior shell is the only surface behind several upper-storey
+                // wall seams. Shade its inner face as a matte interior backing.
+                if (_InteriorShell > 0.5 && face < 0)
+                {
+                    float ceiling = smoothstep(0.55, 0.85, abs(n.y));
+                    // Sample toward the room and away from the floor/ceiling seams.
+                    float3 wallSample = i.worldPosition + n * 0.35;
+                    wallSample.y = wallSample.y > 3.4 ? clamp(wallSample.y, 3.75, 6.15) : clamp(wallSample.y, 0.55, 2.95);
+                    float3 volume = (wallSample - float3(-10.5, -0.25, -7.5)) / float3(21, 7.5, 15);
+                    if (_HasInteriorBacking > 0.5 && ceiling < 0.1 &&
+                        all(volume >= 0) && all(volume <= 1))
+                    {
+                        float3 dims = float3(85, 31, 61);
+                        float direction = abs(n.x) > abs(n.z) ? (n.x > 0 ? 0 : 1) : (n.z > 0 ? 2 : 3);
+                        float3 uvw = (volume * (dims - 1) + 0.5) / dims;
+                        uvw.z = (uvw.z + direction) * 0.25;
+                        float3 backing = tex3D(_InteriorBacking, uvw).rgb;
+                        return float4(filmic(backing * backing * 4), 1);
+                    }
+                    float3 plaster = lerp(float3(0.58, 0.52, 0.44), float3(0.72, 0.67, 0.59), ceiling);
+                    return float4(filmic(plaster * float3(0.68, 0.62, 0.55) * 0.24 * 0.48), 1);
+                }
                 float metallic = _Metallic;
                 float smoothness = _Smoothness;
                 float ao = 1;
@@ -156,6 +187,24 @@ Shader "PartyQuest/Surface"
                 float3 nightTint = lerp(float3(1, 1, 1), float3(0.68, 0.78, 1.0), _NightOutside);
                 float3 lit = diffuse * lerp(0.24, 0.20, _NightOutside)
                     * _SurfaceExposure * _SurfaceTint.rgb * nightTint + emission;
+                if (_HasOutdoorLight > 0.5)
+                {
+                    float2 uv = (i.worldPosition.xz - float2(-20, -25)) / 40;
+                    float inField = step(0, uv.x) * step(uv.x, 1) * step(0, uv.y) * step(uv.y, 1);
+                    float3 field;
+                    if (i.worldPosition.y < 1.5)
+                        field = lerp(tex2D(_OutdoorLightLow, uv).rgb, tex2D(_OutdoorLightMiddle, uv).rgb,
+                            saturate((i.worldPosition.y - 0.15) / 1.35));
+                    else
+                        field = lerp(tex2D(_OutdoorLightMiddle, uv).rgb, tex2D(_OutdoorLightHigh, uv).rgb,
+                            saturate((i.worldPosition.y - 1.5) / 2));
+                    // Keep the outdoor field from bleeding through the ground under the house.
+                    float house = smoothstep(-9.1, -8.8, i.worldPosition.x) * (1 - smoothstep(9.5, 9.8, i.worldPosition.x))
+                        * smoothstep(-5.2, -4.9, i.worldPosition.z) * (1 - smoothstep(4.6, 4.9, i.worldPosition.z));
+                    float ground = (1 - smoothstep(0.1, 0.4, i.worldPosition.y)) * saturate(n.y);
+                    lit += baseColor.rgb * field * inField * (1 - house * ground) * _SurfaceExposure
+                        * (0.35 + 0.65 * saturate(n.y)) * 0.22;
+                }
                 return float4(filmic(lit), baseColor.a);
             }
             ENDCG

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 
 namespace PartyQuest
@@ -30,6 +31,8 @@ namespace PartyQuest
         private readonly SceneAppearanceData data;
         private readonly Dictionary<long, Material> materials = new Dictionary<long, Material>();
         private readonly Dictionary<int, Texture2D> lights = new Dictionary<int, Texture2D>();
+        private readonly Texture2D outdoorLow, outdoorMiddle, outdoorHigh;
+        private Texture3D interiorBacking;
 
         public SceneAppearance(string manifest = "PartyQuestMap/SceneV3/materials")
         {
@@ -39,6 +42,41 @@ namespace PartyQuest
             Resources.UnloadAsset(asset);
             if (data == null || data.materials == null || data.lightmaps == null)
                 throw new InvalidOperationException("Scene material data is invalid.");
+            outdoorLow = Resources.Load<Texture2D>("PartyQuestMap/OutdoorLightLow");
+            outdoorMiddle = Resources.Load<Texture2D>("PartyQuestMap/OutdoorLightMiddle");
+            outdoorHigh = Resources.Load<Texture2D>("PartyQuestMap/OutdoorLightHigh");
+            if (manifest == "PartyQuestMap/SceneV3/materials" && SystemInfo.supports3DTextures)
+                interiorBacking = LoadInteriorBacking();
+        }
+
+        private static Texture3D LoadInteriorBacking()
+        {
+            var asset = Resources.Load<TextAsset>("PartyQuestMap/InteriorBacking");
+            if (asset == null) return null;
+            var bytes = asset.GetData<byte>();
+            if (bytes.Length < 12) { Resources.UnloadAsset(asset); return null; }
+            int width = ReadInt(bytes, 0), height = ReadInt(bytes, 4), depth = ReadInt(bytes, 8);
+            if (width != 85 || height != 31 || depth != 244 || bytes.Length != 12 + width * height * depth * 4)
+            {
+                Debug.LogWarning("Invalid interior backing volume.");
+                Resources.UnloadAsset(asset);
+                return null;
+            }
+            var texture = new Texture3D(width, height, depth, GraphicsFormat.R8G8B8A8_UNorm, TextureCreationFlags.None)
+            {
+                name = "Interior wall backing",
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+            texture.SetPixelData(bytes, 0, 12);
+            texture.Apply(false, true);
+            Resources.UnloadAsset(asset);
+            return texture;
+        }
+
+        private static int ReadInt(Unity.Collections.NativeArray<byte> bytes, int offset)
+        {
+            return bytes[offset] | bytes[offset + 1] << 8 | bytes[offset + 2] << 16 | bytes[offset + 3] << 24;
         }
 
         private static Vector4 Vector(float[] values)
@@ -80,16 +118,22 @@ namespace PartyQuest
             return texture;
         }
 
-        public Material Get(int index, int light, bool nightExterior, bool singleSided = false)
+        public Material Get(int index, int light, bool nightExterior, bool interiorShell = false)
         {
             if (index < 0 || index >= data.materials.Length || light < -1 || light >= data.lightmaps.Length)
                 throw new InvalidOperationException("Invalid scene material reference.");
             long key = ((long)index << 32) | ((uint)(light + 1) << 2) |
-                (nightExterior ? 1u : 0u) | (singleSided ? 2u : 0u);
+                (nightExterior ? 1u : 0u) | (interiorShell ? 2u : 0u);
             if (materials.TryGetValue(key, out var existing)) return existing;
             var source = data.materials[index];
             var material = SurfaceMaterials.Create(Color.white);
-            material.SetInt("_Cull", singleSided ? (int)CullMode.Back : (int)CullMode.Off);
+            material.SetInt("_Cull", (int)CullMode.Off);
+            material.SetFloat("_InteriorShell", interiorShell && !source.transparent && source.cutoff <= 0 ? 1 : 0);
+            if (interiorShell && interiorBacking != null)
+            {
+                material.SetTexture("_InteriorBacking", interiorBacking);
+                material.SetFloat("_HasInteriorBacking", 1);
+            }
             material.SetVector("_Color", Vector(source.tint));
             material.SetVector("_BaseST", Vector(source.baseST));
             material.SetVector("_NormalST", Vector(source.normalST));
@@ -113,6 +157,14 @@ namespace PartyQuest
             material.SetFloat("_Cutoff", source.cutoff);
             material.SetFloat("_HasBakedLight", light >= 0 ? 1 : 0);
             material.SetFloat("_NightOutside", nightExterior ? 1 : 0);
+            bool outdoor = nightExterior && outdoorLow != null && outdoorMiddle != null && outdoorHigh != null;
+            material.SetFloat("_HasOutdoorLight", outdoor ? 1 : 0);
+            if (outdoor)
+            {
+                material.SetTexture("_OutdoorLightLow", outdoorLow);
+                material.SetTexture("_OutdoorLightMiddle", outdoorMiddle);
+                material.SetTexture("_OutdoorLightHigh", outdoorHigh);
+            }
             if (light >= 0)
             {
                 material.SetTexture("_BakedLight", Light(light));
@@ -134,6 +186,8 @@ namespace PartyQuest
 
         public void Dispose()
         {
+            if (interiorBacking != null) UnityEngine.Object.Destroy(interiorBacking);
+            interiorBacking = null;
             foreach (var material in materials.Values) if (material != null) UnityEngine.Object.Destroy(material);
             foreach (var texture in lights.Values) if (texture != null) UnityEngine.Object.Destroy(texture);
             materials.Clear();

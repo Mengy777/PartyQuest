@@ -83,6 +83,17 @@ def validate(path):
             if resource and (not resource.startswith(prefix) or not
                              (scene / (resource[len(prefix):] + ext)).is_file()):
                 raise ValueError("Missing lightmap: " + resource)
+    for height in ("Low", "Middle", "High"):
+        path = scene.parent / ("OutdoorLight" + height + ".png")
+        with path.open("rb") as image:
+            header = image.read(24)
+        if header[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", header[16:24]) != (512, 512):
+            raise ValueError("Invalid outdoor lighting field: " + str(path))
+    backing = scene.parent / "InteriorBacking.bytes"
+    with backing.open("rb") as stream:
+        dimensions = struct.unpack("<III", stream.read(12))
+    if dimensions != (85, 31, 244) or backing.stat().st_size != 12 + 85 * 31 * 244 * 4:
+        raise ValueError("Invalid interior backing volume")
     return {"objects": dict(counts), "keyObjects": {n: sum(v for k, v in names.items() if k.startswith(n)) for n in required},
             "materials": len(referenced),
             "bakedLightmaps": sum(bool(x["color"]) for x in lights)}
