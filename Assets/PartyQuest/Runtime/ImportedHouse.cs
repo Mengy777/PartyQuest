@@ -6,7 +6,6 @@ using UnityEngine.Rendering;
 
 namespace PartyQuest
 {
-    // Loads locally exported static architecture. The licensed data is never committed.
     public static class ImportedHouse
     {
         private const string ResourcePath = "PartyQuestMap/house";
@@ -17,84 +16,89 @@ namespace PartyQuest
             facing = Quaternion.identity;
             var asset = Resources.Load<TextAsset>(ResourcePath);
             if (asset == null) return false;
-            var root = new GameObject("House Party architecture");
+            var root = new GameObject("House Party environment");
             root.transform.SetParent(parent, false);
-            Material[] materials = null;
+            SceneAppearance appearance = null;
             try
             {
-                materials = new Material[12];
+                appearance = new SceneAppearance();
+                var lifetime = root.AddComponent<SceneAppearanceLifetime>();
+                lifetime.appearance = appearance;
+                var staticRoot = new GameObject("Static environment");
+                staticRoot.transform.SetParent(root.transform, false);
                 Vector3? frontDoor = null;
-
                 using (var reader = new BinaryReader(new MemoryStream(asset.bytes), Encoding.UTF8))
                 {
-                    if (Encoding.ASCII.GetString(reader.ReadBytes(4)) != "PQM2")
-                        throw new InvalidDataException("Unsupported house data format.");
+                    if (Encoding.ASCII.GetString(reader.ReadBytes(4)) != "PQM3")
+                        throw new InvalidDataException("Re-export the local scene with the current exporter.");
                     uint count = reader.ReadUInt32();
-                    if (count == 0 || count > 10000) throw new InvalidDataException("Invalid object count.");
+                    if (count == 0 || count > 20000) throw new InvalidDataException("Invalid object count.");
                     for (uint item = 0; item < count; item++)
                     {
-                        int nameLength = reader.ReadUInt16();
-                        string name = Encoding.UTF8.GetString(reader.ReadBytes(nameLength));
+                        string name = Encoding.UTF8.GetString(reader.ReadBytes(reader.ReadUInt16()));
                         int category = reader.ReadByte();
                         bool hasNormals = reader.ReadByte() != 0;
-                        var color = new Color(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
-                        var pivot = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                        var pivot = ReadVector(reader);
+                        int light = reader.ReadInt16();
                         uint vertexCount = reader.ReadUInt32();
-                        uint indexCount = reader.ReadUInt32();
-                        if (category >= 7 || vertexCount == 0 || vertexCount > 5000000 ||
-                            indexCount == 0 || indexCount > 15000000 || indexCount % 3 != 0)
-                            throw new InvalidDataException("Invalid mesh data.");
-
-                        bool isDoor = category == 5 &&
+                        int subCount = reader.ReadUInt16();
+                        if (category > 7 || vertexCount == 0 || vertexCount > 5000000 || subCount == 0 || subCount > 256)
+                            throw new InvalidDataException("Invalid mesh header.");
+                        bool door = category == 5 &&
                             (name.Equals("FrontDoor_Door", StringComparison.OrdinalIgnoreCase) ||
                              name.Equals("Door", StringComparison.OrdinalIgnoreCase) ||
                              name.StartsWith("LP_Kitchen_", StringComparison.OrdinalIgnoreCase));
                         var vertices = new Vector3[(int)vertexCount];
                         var normals = new Vector3[(int)vertexCount];
                         var uv = new Vector2[(int)vertexCount];
+                        var uv2 = new Vector2[(int)vertexCount];
+                        var bounds = new Bounds();
                         for (int i = 0; i < vertices.Length; i++)
                         {
-                            vertices[i] = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
-                            normals[i] = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                            var v = ReadVector(reader);
+                            if (door) v -= pivot;
+                            vertices[i] = v;
+                            normals[i] = ReadVector(reader);
                             uv[i] = new Vector2(reader.ReadSingle(), reader.ReadSingle());
+                            uv2[i] = new Vector2(reader.ReadSingle(), reader.ReadSingle());
+                            if (i == 0) bounds = new Bounds(v, Vector3.zero);
+                            else bounds.Encapsulate(v);
                         }
-                        var indices = new int[(int)indexCount];
-                        for (int i = 0; i < indices.Length; i++)
-                        {
-                            uint value = reader.ReadUInt32();
-                            if (value >= vertexCount) throw new InvalidDataException("Invalid triangle index.");
-                            indices[i] = (int)value;
-                        }
-
-                        var bounds = new Bounds(vertices[0], Vector3.zero);
-                        foreach (var v in vertices) bounds.Encapsulate(v);
-                        // A pivot outside the door is unsuitable for rotation.
-                        isDoor = isDoor && bounds.SqrDistance(pivot) < 0.25f;
-                        if (isDoor)
-                            for (int i = 0; i < vertices.Length; i++) vertices[i] -= pivot;
-
-                        var obj = new GameObject(name);
-                        obj.transform.SetParent(root.transform, false);
-                        if (isDoor) obj.transform.localPosition = pivot;
                         var mesh = new Mesh { name = name };
+                        lifetime.meshes.Add(mesh);
                         if (vertices.Length > 65535) mesh.indexFormat = IndexFormat.UInt32;
                         mesh.vertices = vertices;
                         if (hasNormals) mesh.normals = normals;
                         mesh.uv = uv;
-                        mesh.triangles = indices;
-                        if (!hasNormals) mesh.RecalculateNormals();
-                        mesh.RecalculateBounds();
-                        obj.AddComponent<MeshFilter>().sharedMesh = mesh;
-                        var renderer = obj.AddComponent<MeshRenderer>();
-                        int materialIndex = category == 6 ? FurnitureMaterial(name) : category;
-                        if (materials[materialIndex] == null)
+                        mesh.uv2 = uv2;
+                        mesh.subMeshCount = subCount;
+                        var materials = new Material[subCount];
+                        for (int s = 0; s < subCount; s++)
                         {
-                            if (category == 6) color = FurnitureColor(materialIndex);
-                            materials[materialIndex] = SurfaceMaterials.Create(color, category == 1);
+                            int material = checked((int)reader.ReadUInt32());
+                            uint indexCount = reader.ReadUInt32();
+                            if (indexCount == 0 || indexCount > 15000000 || indexCount % 3 != 0)
+                                throw new InvalidDataException("Invalid triangle count.");
+                            var indices = new int[(int)indexCount];
+                            for (int i = 0; i < indices.Length; i++)
+                            {
+                                uint index = reader.ReadUInt32();
+                                if (index >= vertexCount) throw new InvalidDataException("Invalid vertex index.");
+                                indices[i] = (int)index;
+                            }
+                            mesh.SetTriangles(indices, s, false);
+                            materials[s] = appearance.Get(material, light);
                         }
-                        renderer.sharedMaterial = materials[materialIndex];
+                        if (!hasNormals) mesh.RecalculateNormals();
+                        mesh.RecalculateTangents();
+                        mesh.RecalculateBounds();
+                        var obj = new GameObject(name);
+                        obj.transform.SetParent(door ? root.transform : staticRoot.transform, false);
+                        if (door) obj.transform.localPosition = pivot;
+                        obj.AddComponent<MeshFilter>().sharedMesh = mesh;
+                        obj.AddComponent<MeshRenderer>().sharedMaterials = materials;
 
-                        if (category == 6 && !name.Equals("KitchenSetCombined", StringComparison.OrdinalIgnoreCase))
+                        if (category == 6)
                         {
                             if (FurnitureNeedsCollision(name))
                             {
@@ -103,46 +107,43 @@ namespace PartyQuest
                                 collider.size = mesh.bounds.size;
                             }
                         }
-                        else
+                        else if (category != 7)
                         {
                             var collider = obj.AddComponent<MeshCollider>();
                             collider.sharedMesh = mesh;
                         }
                         if (category == 1 || category == 3) obj.AddComponent<FloorSurface>();
-                        if (isDoor)
+                        if (door && bounds.SqrDistance(Vector3.zero) < 0.25f)
                         {
                             var hinge = obj.AddComponent<DoorHinge>();
                             if (name.EndsWith("_R", StringComparison.OrdinalIgnoreCase)) hinge.SetDirection(-1f);
                         }
                         if (name.Equals("FrontDoor_Door", StringComparison.OrdinalIgnoreCase))
-                            frontDoor = bounds.center;
+                            frontDoor = bounds.center + pivot;
                     }
                 }
+                try { StaticBatchingUtility.Combine(staticRoot); }
+                catch (Exception e) { Debug.LogWarning("Static batching unavailable: " + e.Message); }
+                Resources.UnloadAsset(asset);
                 Physics.SyncTransforms();
                 spawn = FindSpawn(frontDoor ?? new Vector3(-3, 0, -2));
                 var direction = Vector3.ProjectOnPlane(-spawn, Vector3.up);
                 if (direction.sqrMagnitude > 0.01f) facing = Quaternion.LookRotation(direction.normalized);
-                Debug.Log("Loaded local house architecture.");
+                Debug.Log("Loaded textured local house environment.");
                 return true;
             }
             catch (Exception e)
             {
-                Debug.LogError("Local house could not be loaded: " + e.Message);
+                Debug.LogError("Local house could not be loaded: " + e);
                 UnityEngine.Object.Destroy(root);
-                if (materials != null)
-                    foreach (var material in materials) if (material != null) UnityEngine.Object.Destroy(material);
+                appearance?.Dispose();
                 return false;
             }
         }
 
-        private static int FurnitureMaterial(string name)
+        private static Vector3 ReadVector(BinaryReader reader)
         {
-            name = name.ToLowerInvariant();
-            if (name.Contains("fridge") || name.Contains("tv")) return 7;
-            if (name.Contains("sofa") || name.Contains("couch") || name.Contains("bed") || name.Contains("chair") || name.Contains("armchair")) return 8;
-            if (name.Contains("carpet") || name.Contains("curtain")) return 9;
-            if (name.Contains("plant")) return 10;
-            return 11;
+            return new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
         }
 
         private static bool FurnitureNeedsCollision(string name)
@@ -152,19 +153,7 @@ namespace PartyQuest
                 name.Contains("bed") || name.Contains("desk") || name.Contains("table") ||
                 name.Contains("cabinet") || name.Contains("shelf") || name.Contains("fridge") ||
                 name.Contains("counter") || name.Contains("dresser") || name.Contains("sink") ||
-                name.Contains("armchair") || name.Contains("kitchen");
-        }
-
-        private static Color FurnitureColor(int index)
-        {
-            switch (index)
-            {
-                case 7: return new Color(0.72f, 0.73f, 0.71f);
-                case 8: return new Color(0.32f, 0.47f, 0.46f);
-                case 9: return new Color(0.57f, 0.39f, 0.30f);
-                case 10: return new Color(0.29f, 0.46f, 0.25f);
-                default: return new Color(0.48f, 0.32f, 0.21f);
-            }
+                name.Contains("armchair") || name.Contains("kitchen") || name.Contains("bathtub") || name.Contains("toilet");
         }
 
         private static Vector3 FindSpawn(Vector3 entrance)

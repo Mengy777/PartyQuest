@@ -1,6 +1,6 @@
-"""Export only named static house architecture and ordinary furniture.
+"""Export the selected static environment, its materials and baked lighting.
 
-Reads a local Unity installation. Writes licensed geometry under Assets/LocalGame,
+Reads a local Unity installation. Writes licensed scene data under Assets/LocalGame,
 which is excluded from Git. No audio, scripts, characters or animations are exported.
 """
 from __future__ import annotations
@@ -101,122 +101,30 @@ def parts(go):
 
 
 def export(data, output):
-    files = [data / "level4", *sorted(data.glob("sharedassets*.assets"))]
-    files += [p for p in (data / "resources.assets", data / "globalgamemanagers.assets") if p.exists()]
-    env = UnityPy.load(*(str(p) for p in files))
-    chunks = []
-    skipped = []
-    for obj in env.objects:
-        if obj.type.name != "GameObject" or obj.assets_file.name != "level4":
-            continue
-        go = obj.read()
-        name = go.m_Name or ""
-        cat = category(name)
-        if not cat or not go.m_IsActive:
-            continue
-        try:
-            components = {p.type.name: p for p in parts(go)}
-            if not all(k in components for k in ("Transform", "MeshFilter", "MeshRenderer")):
-                continue
-            if "SkinnedMeshRenderer" in components:
-                continue
-            transform = components["Transform"].read()
-            renderer = components["MeshRenderer"].read()
-            if not renderer.m_Enabled:
-                continue
-            mesh_ptr = components["MeshFilter"].read().m_Mesh
-            mesh_obj = mesh_ptr.deref()
-            if mesh_obj.assets_file.name not in ("level4", "sharedassets4.assets"):
-                continue
-            mesh = mesh_obj.read()
-            handler = MeshHandler(mesh)
-            handler.process()
-            submeshes = handler.get_triangles()
-            batch = getattr(renderer, "m_StaticBatchInfo", None)
-            count = getattr(batch, "subMeshCount", 0) if batch else 0
-            first = getattr(batch, "firstSubMesh", 0) if batch else 0
-            if count:
-                if first + count > len(submeshes): raise ValueError("Invalid static batch range")
-                triangles = [t for sub in submeshes[first:first+count] for t in sub]
-            else:
-                if "Combined Mesh" in mesh.m_Name and len(submeshes) > 1:
-                    raise ValueError("Unbounded combined mesh")
-                triangles = [t for sub in submeshes for t in sub]
-            if not triangles: continue
-            object_transforms = chain(transform)
-            transforms = object_transforms
-            if count:
-                # Static-batched vertices are already in the batch's scene space.
-                # This level has a shared two-transform scene root with a 1.1 scale.
-                # Applying each renderer's transform again displaces its geometry.
-                batch_root = getattr(renderer, "m_StaticBatchRoot", None)
-                if batch_root and batch_root.m_PathID:
-                    transforms = chain(batch_root.deref().read())
-                else:
-                    transforms = object_transforms[-2:]
-            mirrored = sum(1 for _,_,s in transforms for x in s if x < 0) % 2 == 1
-            # Compact vertices so combined batches cannot leak unrelated geometry.
-            used = sorted({i for tri in triangles for i in tri})
-            remap = {old: new for new, old in enumerate(used)}
-            verts = [position(handler.m_Vertices[i], transforms) for i in used]
-            if not all(math.isfinite(x) and abs(x) < 10000 for v in verts for x in v):
-                raise ValueError("Invalid vertex coordinates")
-            # The level also contains distant staging objects. Keep the house area.
-            center = tuple((min(v[i] for v in verts) + max(v[i] for v in verts)) * 0.5 for i in range(3))
-            if not (-12 <= center[0] <= 12 and -1 <= center[1] <= 8 and -10 <= center[2] <= 10):
-                continue
-            normals = handler.m_Normals
-            uv = handler.m_UV0
-            has_normals = bool(normals) and len(normals) == len(handler.m_Vertices)
-            has_uv = bool(uv) and len(uv) == len(handler.m_Vertices)
-            rows = []
-            for i, v in zip(used, verts):
-                n = normal(normals[i], transforms) if has_normals else (0., 0., 0.)
-                t = tuple(uv[i][:2]) if has_uv else (0., 0.)
-                rows.append((*v, *n, *t))
-            indices = []
-            for tri in triangles:
-                order = (tri[2], tri[1], tri[0]) if mirrored else tri
-                indices.extend(remap[i] for i in order)
-            chunks.append((name, cat, rows, indices, has_normals, position((0., 0., 0.), object_transforms)))
-        except (ValueError, KeyError, AttributeError, FileNotFoundError, IndexError) as exc:
-            skipped.append((name, type(exc).__name__))
-
-    if not any(c[1] == "wall" for c in chunks) or not any(c[1] == "floor" for c in chunks):
-        raise RuntimeError("No usable walls or floors found; output was not written.")
+    import shutil
+    import tempfile
+    from MapScene import export_scene
+    from SyncLocalScene import sync_scene
+    stage_root = ROOT / ".cache" / "map-export"
+    stage_root.mkdir(parents=True, exist_ok=True)
     output.parent.mkdir(parents=True, exist_ok=True)
-    temp = output.with_suffix(".tmp")
-    with temp.open("wb") as f:
-        f.write(b"PQM2")
-        f.write(struct.pack("<I", len(chunks)))
-        for name, cat, rows, indices, has_normals, pivot in chunks:
-            encoded = name.encode("utf8")
-            code, color = CATEGORIES[cat]
-            f.write(struct.pack("<H", len(encoded)))
-            f.write(encoded)
-            f.write(struct.pack("<BB4f3fII", code, int(has_normals), *color, *pivot, len(rows), len(indices)))
-            for row in rows: f.write(struct.pack("<8f", *row))
-            for i in indices: f.write(struct.pack("<I", i))
-    temp.replace(output)
-    from collections import Counter
-    print("Exported", len(chunks), "static objects", dict(Counter(c[1] for c in chunks)))
-    print("Skipped", len(skipped), "objects", skipped[:8])
-    print("Output", output, output.stat().st_size, "bytes")
-    for cat in ("wall", "floor", "stairs"):
-        points = [row[:3] for _, c, rows, _, _, _ in chunks if c == cat for row in rows]
-        if points:
-            print(cat, "bounds", tuple(round(min(v[i] for v in points),2) for i in range(3)),
-                  tuple(round(max(v[i] for v in points),2) for i in range(3)))
-
+    with tempfile.TemporaryDirectory(dir=stage_root) as temporary:
+        stage = Path(temporary)
+        export_scene(data, stage / "house.bytes", stage / "SceneV3", sys.modules[__name__])
+        sync_scene(stage / "SceneV3", output.parent / "SceneV3")
+        temporary_map = output.with_suffix(".tmp")
+        shutil.copyfile(stage / "house.bytes", temporary_map)
+        temporary_map.replace(output)
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", type=Path, required=True)
+    parser.add_argument("--output", type=Path, default=ROOT / "Assets" / "LocalGame" / "Resources" / "PartyQuestMap" / "house.bytes")
     args = parser.parse_args()
     data = args.data.resolve()
     if not (data / "level4").is_file():
         raise SystemExit("Missing level4 in the supplied game data folder.")
-    export(data, ROOT / "Assets" / "LocalGame" / "Resources" / "PartyQuestMap" / "house.bytes")
+    export(data, args.output.resolve())
 
 
 if __name__ == "__main__":

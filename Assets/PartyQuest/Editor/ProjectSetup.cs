@@ -42,6 +42,7 @@ namespace PartyQuest.Editor
             }
 
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
+            PlayerSettings.colorSpace = ColorSpace.Linear;
             PlayerSettings.companyName = "PartyQuest";
             PlayerSettings.productName = "PartyQuest";
             PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "org.partyquest.vr");
@@ -137,7 +138,7 @@ namespace PartyQuest.Editor
                     scenes = new[] { ScenePath },
                     locationPathName = ApkPath,
                     target = BuildTarget.Android,
-                    options = BuildOptions.None
+                    options = BuildOptions.CompressWithLz4
                 });
             }
             finally

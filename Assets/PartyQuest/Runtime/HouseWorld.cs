@@ -35,7 +35,7 @@ namespace PartyQuest
             if (ImportedHouse.TryCreate(world, out var spawn, out var facing))
             {
                 AddInteriorLights();
-                AddLocalProps(spawn);
+
                 var player = new GameObject("XR Player");
                 player.transform.SetPositionAndRotation(spawn, facing);
                 player.AddComponent<QuestPlayer>();
