@@ -25,16 +25,19 @@ Shader "PartyQuest/Surface"
         _HasDirection ("Has direction", Float) = 0
         _NightOutside ("Night exterior", Float) = 0
         _FloorPattern ("Floor pattern", Float) = 0
+        _SurfaceExposure ("Surface exposure", Float) = 1
+        _SurfaceTint ("Surface tint", Vector) = (1,1,1,1)
         [HideInInspector] _SrcBlend ("Source blend", Float) = 1
         [HideInInspector] _DstBlend ("Destination blend", Float) = 0
         [HideInInspector] _ZWrite ("Depth write", Float) = 1
+        [HideInInspector] _Cull ("Cull mode", Float) = 0
     }
     SubShader
     {
         Tags { "RenderType"="Opaque" "Queue"="Geometry" }
         Pass
         {
-            Cull Off
+            Cull [_Cull]
             ZWrite [_ZWrite]
             Blend [_SrcBlend] [_DstBlend]
             CGPROGRAM
@@ -48,6 +51,8 @@ Shader "PartyQuest/Surface"
             float4 _Color, _BaseST, _NormalST, _MaskST, _EmissionST, _EmissionColor;
             float _NormalScale, _Metallic, _Smoothness, _Cutoff;
             float _HasNormal, _HasMask, _HasBakedLight, _HasDirection, _FloorPattern, _HasEmissionMap, _NightOutside;
+            float _SurfaceExposure;
+            float4 _SurfaceTint;
 
             float3 filmic(float3 x)
             {
@@ -124,7 +129,7 @@ Shader "PartyQuest/Surface"
                 else
                 {
                     float d = abs(dot(n, normalize(float3(-0.3, 0.85, -0.4))));
-                    lighting = float3(0.48, 0.51, 0.56) + d * float3(0.35, 0.32, 0.27);
+                    lighting = float3(0.58, 0.54, 0.48) + d * float3(0.32, 0.29, 0.25);
                 }
                 lighting = max(lighting, float3(0.06, 0.065, 0.075));
                 float luminance = dot(lighting, float3(0.2126, 0.7152, 0.0722));
@@ -143,13 +148,14 @@ Shader "PartyQuest/Surface"
                 float spec = pow(saturate(dot(n, halfDir)), lerp(8.0, 128.0, saturate(smoothness)));
                 float3 diffuse = baseColor.rgb * max(lighting, 0) * lerp(1, ao, 0.5) * pattern;
                 diffuse *= 1 - saturate(metallic) * 0.35;
-                diffuse += spec * lerp(float3(0.025, 0.025, 0.025), baseColor.rgb * 0.12, saturate(metallic));
+                diffuse += spec * lerp(float3(0.012, 0.012, 0.012), baseColor.rgb * 0.08, saturate(metallic));
                 float3 emission = _EmissionColor.rgb;
                 if (_HasEmissionMap > 0.5)
                     emission *= tex2D(_EmissionMap, uvTransform(i.uv.xy, _EmissionST)).rgb;
                 emission = 1 - exp(-max(emission, 0) * 0.01);
                 float3 nightTint = lerp(float3(1, 1, 1), float3(0.68, 0.78, 1.0), _NightOutside);
-                float3 lit = diffuse * lerp(0.85, 0.20, _NightOutside) * nightTint + emission;
+                float3 lit = diffuse * lerp(0.24, 0.20, _NightOutside)
+                    * _SurfaceExposure * _SurfaceTint.rgb * nightTint + emission;
                 return float4(filmic(lit), baseColor.a);
             }
             ENDCG

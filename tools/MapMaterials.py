@@ -31,8 +31,9 @@ def identifier(obj):
 
 
 class SceneMaterials:
-    def __init__(self, directory: Path):
+    def __init__(self, directory: Path, resource_prefix="PartyQuestMap/SceneV3"):
         self.directory = directory
+        self.resource_prefix = resource_prefix
         (directory / "Textures").mkdir(parents=True, exist_ok=True)
         (directory / "Lightmaps").mkdir(parents=True, exist_ok=True)
         self.materials = [{
@@ -69,7 +70,7 @@ class SceneMaterials:
         image.save(self.directory / "Textures" / (name + ".png"), compress_level=2)
         settings = getattr(texture, "m_TextureSettings", None)
         wrap = int(getattr(settings, "m_WrapU", getattr(settings, "m_WrapMode", 0))) if settings else 0
-        result = ("PartyQuestMap/SceneV3/Textures/" + name, wrap)
+        result = (self.resource_prefix + "/Textures/" + name, wrap)
         self.textures[key] = result
         return result
 
@@ -142,8 +143,8 @@ class SceneMaterials:
                 tx = ptr.deref().read()
                 dname = "d_" + str(index)
                 tx.image.save(self.directory / "Textures" / (dname + ".png"), compress_level=2)
-                direction = "PartyQuestMap/SceneV3/Textures/" + dname
-            self.lightmaps.append({"color": "PartyQuestMap/SceneV3/Lightmaps/" + name, "direction": direction})
+                direction = self.resource_prefix + "/Textures/" + dname
+            self.lightmaps.append({"color": self.resource_prefix + "/Lightmaps/" + name, "direction": direction})
             print("Baked lightmap", index, width, height, flush=True)
 
     def save(self):

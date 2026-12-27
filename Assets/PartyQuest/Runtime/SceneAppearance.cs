@@ -31,9 +31,9 @@ namespace PartyQuest
         private readonly Dictionary<long, Material> materials = new Dictionary<long, Material>();
         private readonly Dictionary<int, Texture2D> lights = new Dictionary<int, Texture2D>();
 
-        public SceneAppearance()
+        public SceneAppearance(string manifest = "PartyQuestMap/SceneV3/materials")
         {
-            var asset = Resources.Load<TextAsset>("PartyQuestMap/SceneV3/materials");
+            var asset = Resources.Load<TextAsset>(manifest);
             if (asset == null) throw new InvalidOperationException("Scene material data is missing.");
             data = JsonUtility.FromJson<SceneAppearanceData>(asset.text);
             Resources.UnloadAsset(asset);
@@ -80,14 +80,16 @@ namespace PartyQuest
             return texture;
         }
 
-        public Material Get(int index, int light, bool nightExterior)
+        public Material Get(int index, int light, bool nightExterior, bool singleSided = false)
         {
             if (index < 0 || index >= data.materials.Length || light < -1 || light >= data.lightmaps.Length)
                 throw new InvalidOperationException("Invalid scene material reference.");
-            long key = ((long)index << 32) | ((uint)(light + 1) << 1) | (nightExterior ? 1u : 0u);
+            long key = ((long)index << 32) | ((uint)(light + 1) << 2) |
+                (nightExterior ? 1u : 0u) | (singleSided ? 2u : 0u);
             if (materials.TryGetValue(key, out var existing)) return existing;
             var source = data.materials[index];
             var material = SurfaceMaterials.Create(Color.white);
+            material.SetInt("_Cull", singleSided ? (int)CullMode.Back : (int)CullMode.Off);
             material.SetVector("_Color", Vector(source.tint));
             material.SetVector("_BaseST", Vector(source.baseST));
             material.SetVector("_NormalST", Vector(source.normalST));

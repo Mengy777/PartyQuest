@@ -49,15 +49,13 @@ namespace PartyQuest
                 AddText(transform, "PartyQuest\nMap could not be loaded", new Vector3(0, 1.6f, 2.5f), 0.10f);
             }
 
-            var winter = WinterContent.Load();
-            WinterAvailable = loaded && winter != null && winter.IsAvailable;
+            WinterAvailable = loaded && WinterContent.IsAvailable;
             if (WinterAvailable && MapVariantSettings.Read() == MapVariant.Winter)
             {
                 var environment = transform.Find("House Party environment");
                 if (environment != null)
                 {
-                    winter.Apply(environment);
-                    ActiveVariant = MapVariant.Winter;
+                    if (WinterContent.Apply(environment)) ActiveVariant = MapVariant.Winter;
                 }
             }
 

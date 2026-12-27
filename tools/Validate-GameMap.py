@@ -61,7 +61,9 @@ def validate(path):
             raise ValueError("Incomplete scene or trailing data")
     required = ("frontdoor_door", "doorframea", "doorframeb",
                 "house_exterior_lod0", "wooddeck", "lp_path", "f_grass_plain_lod0",
-                "lp_gazebo", "gazebo rug", "lp_path_lining_", "coffeetable", "drawera")
+                "lp_gazebo", "gazebo rug", "lp_path_lining_", "coffeetable", "drawera",
+                "bodyexternal", "cabinetdoor_topnarrow_l_lp", "cabinetdoor_topnarrow_r_lp",
+                "kitcken_accessory_1", "kitcken_accessory_2", "block_lp")
     missing = [name for name in required if not any(n.startswith(name) for n in names)]
     if missing:
         raise ValueError("Missing house or yard objects: " + ", ".join(missing))

@@ -32,10 +32,14 @@ EXTRA = (
     (1, r"lp_garagethreshold|airvent (?:artroom|diningroom|kitchen|laundryroom|livingroom|masterbathroom|masterbedroom|spareroom|study|downstairsguestbathroom|upstairsguestbathroom)"),
     (6, r"ashleysbed_mdl|diningcupboard|cookerhood|cookerstove|washer|trashcan|ac_cooler|acunit|electric_meter|electricmeter_glass|ventcover|lp_garagecabinets|lp_winerack|lp_easel|lp_paintstool|lp_safe_base|lp_safe_door|pouf(?:big|small)|soderhamn_pillows[1-6]|roundstand_lod0|whiteboard(?:stuffed)?|guitarmount|guitaracoustic_lod0|towelhanger0[12]|wallclock_modern_0001|hand_(?:hour|minute|second)|outlet|bulb|bulbs|shade|head[1-6]|spot[1-6]|cestialamp|donutlamp_prefab|horseshoelamp|lampoint"),
     (6, r"plate[a-f]_lod0|cup[a-f]_lod0|cup|pot|cuttingboard(?:_stand)?|apple_prefab|pear_prefab|banana_prefab|fruitbowl|canned0[1-5]food|cereal0?1box|cereal[12]|coffee01container|container01salt|bottle0[1-3]condiment|cracker01box|pastries01box|peanutbutter|jelly|sack01container|banningsoda01box|soap_lod0|shampoo_lod0|toothbrush_lod0|toothpaste_lod0|towel|pencilcase(?:_filled)?|pencil[a-z]|pen|ruler|notebook[a-c]|notebookstack_(?:small|big)|calculator|keyboard|laptopclosed_lod0|printer|remote"),
+    (6, r"kitcken_accessory_[12]|knife(?:[12])?_lp"),
 )
 
 
 def classify(name, original):
+    # LampPoint meshes are small lighting helpers, not visible fixtures.
+    if re.fullmatch(r"lampp?oint(?: \([0-9]+\))?", name, re.I):
+        return None
     if original.EXCLUDE.search(name) or re.search(r"lod[1-9]|helper|blocker|reflection|collider|trigger|light leak", name, re.I):
         return None
     if "shadow" in name.lower() and not re.fullmatch(r"lampwall_noshadow(?: \([0-9]+\))?", name, re.I):
@@ -49,6 +53,31 @@ def classify(name, original):
         if re.fullmatch(pattern, n, re.I):
             return code
     return None
+
+
+def under_object(transform, parent_name):
+    visited = set()
+    while transform is not None:
+        go = transform.m_GameObject.deref().read()
+        if (go.m_Name or "").lower() == parent_name:
+            return True
+        parent = transform.m_Father
+        if not parent or not parent.m_PathID:
+            return False
+        key = (id(parent.assetsfile), parent.m_FileID, parent.m_PathID)
+        if key in visited:
+            return False
+        visited.add(key)
+        transform = parent.deref().read()
+    return False
+
+
+def microwave_part(name, transform):
+    # Generic part names are only included under the microwave hierarchy.
+    if name.lower() not in {"bodyexternal", "glass", "mechanism", "hinges",
+                             "topbutton", "bottombutton", "turntable"}:
+        return False
+    return under_object(transform, "microwaveoven")
 
 
 def export_scene(data: Path, output: Path, scene_dir: Path, original):
@@ -99,6 +128,15 @@ def export_scene(data: Path, output: Path, scene_dir: Path, original):
             go = obj.read()
             name = go.m_Name or ""
             category = classify(name, original)
+            if category is None and name.lower() in {"bodyexternal", "glass", "mechanism", "hinges",
+                                                       "topbutton", "bottombutton", "turntable"}:
+                transform_part = next((p for p in original.parts(go) if p.type.name == "Transform"), None)
+                if transform_part and microwave_part(name, transform_part.read()):
+                    category = 6
+            if category is None and name.lower() == "block_lp":
+                transform_part = next((p for p in original.parts(go) if p.type.name == "Transform"), None)
+                if transform_part and under_object(transform_part.read(), "knifeblock"):
+                    category = 6
             if category is None or not go.m_IsActive:
                 continue
             comps = {p.type.name: p for p in original.parts(go)}

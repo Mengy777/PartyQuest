@@ -51,6 +51,12 @@ namespace PartyQuest
                         if (category > 7 || vertexCount == 0 || vertexCount > 5000000 || subCount == 0 || subCount > 256)
                             throw new InvalidDataException("Invalid mesh header.");
                         bool door = category == 5 && name.Equals("FrontDoor_Door", StringComparison.OrdinalIgnoreCase);
+                        // The upper fridge panel is stored open. The lower panel is already closed.
+                        bool fridgePanel = category == 5 &&
+                            name.Equals("SM_Door_Top", StringComparison.OrdinalIgnoreCase);
+                        bool cabinetPanel = category == 5 &&
+                            (name.Equals("CabinetDoor_TopNarrow_L_LP", StringComparison.OrdinalIgnoreCase) ||
+                             name.Equals("CabinetDoor_TopNarrow_R_LP", StringComparison.OrdinalIgnoreCase));
                         bool movable = category == 6 && CanPickUp(name);
                         var vertices = new Vector3[(int)vertexCount];
                         var normals = new Vector3[(int)vertexCount];
@@ -60,7 +66,7 @@ namespace PartyQuest
                         for (int i = 0; i < vertices.Length; i++)
                         {
                             var v = ReadVector(reader);
-                            if (door) v -= pivot;
+                            if (door || fridgePanel || cabinetPanel) v -= pivot;
                             vertices[i] = v;
                             normals[i] = ReadVector(reader);
                             uv[i] = new Vector2(reader.ReadSingle(), reader.ReadSingle());
@@ -96,7 +102,8 @@ namespace PartyQuest
                             mesh.SetTriangles(indices, s, false);
                             var center = bounds.center + (door ? pivot : Vector3.zero);
                             bool exterior = category == 7 || Mathf.Abs(center.x) > 10f || Mathf.Abs(center.z) > 6f;
-                            materials[s] = appearance.Get(material, light, exterior);
+                            bool exteriorShell = name.Equals("House_exterior_LOD0", StringComparison.OrdinalIgnoreCase);
+                            materials[s] = appearance.Get(material, light, exterior, exteriorShell);
                         }
                         if (!hasNormals) mesh.RecalculateNormals();
                         mesh.RecalculateTangents();
@@ -104,11 +111,55 @@ namespace PartyQuest
                         var obj = new GameObject(name);
                         obj.transform.SetParent(door || movable ? root.transform : staticRoot.transform, false);
                         if (door) obj.transform.localPosition = pivot;
+                        if (fridgePanel)
+                        {
+                            obj.transform.localPosition = pivot;
+                            obj.transform.localRotation = Quaternion.Euler(0, 90, 0);
+                        }
+                        if (cabinetPanel)
+                        {
+                            // The closed pair covers the left bay of the upper cabinet.
+                            obj.transform.localPosition = pivot + new Vector3(0.325f, 0.22f, -0.42f);
+                            obj.transform.localRotation = Quaternion.Euler(0,
+                                name.IndexOf("_L_", StringComparison.OrdinalIgnoreCase) >= 0 ? -90 : 90, 0);
+                        }
                         if (movable) obj.transform.localPosition = objectCenter;
-                        if (category == 7 && IsGardenPlant(name))
-                            ClearHouseVegetation(obj.transform, mesh.bounds);
+                        if (IsMicrowavePart(name))
+                        {
+                            // The source appliance is stored forward of the counter.
+                            // Move the complete assembly together onto its surface.
+                            obj.transform.localPosition += new Vector3(0.15f, 0.12f, -0.45f);
+                        }
+                        if (IsKnifeBlockPart(name))
+                            obj.transform.localPosition += new Vector3(0.32f, 0.12f, -0.45f);
+                        if (category == 6 && IsUpperKitchenContent(name, bounds))
+                            obj.transform.localPosition += new Vector3(0f, 0.22f, -0.42f);
+                        if (category == 6 && IsLooseCounterFruit(name, bounds))
+                            obj.transform.localPosition += new Vector3(0.15f, 0.12f, -0.45f);
                         obj.AddComponent<MeshFilter>().sharedMesh = mesh;
-                        obj.AddComponent<MeshRenderer>().sharedMaterials = materials;
+                        var renderer = obj.AddComponent<MeshRenderer>();
+                        renderer.sharedMaterials = materials;
+                        var surfaceCenter = bounds.center + (door || fridgePanel || cabinetPanel ? pivot : Vector3.zero);
+                        bool indoorSurface = category != 7 && Mathf.Abs(surfaceCenter.x) <= 10f &&
+                            Mathf.Abs(surfaceCenter.z) <= 6f;
+                        if (indoorSurface)
+                        {
+                            // The source uses HDRP exposure. Match the darker interior
+                            // response of its ceiling, wood and painted surfaces separately.
+                            float exposure = category == 2 ? 0.22f : category == 1 ? 0.40f :
+                                category == 0 ? 0.48f : category == 3 ? 0.55f :
+                                category == 6 ? 0.65f : 0.80f;
+                            var properties = new MaterialPropertyBlock();
+                            bool microwavePart = IsMicrowavePart(name);
+                            if (cabinetPanel) exposure = 2.2f;
+                            if (microwavePart) exposure = 2.4f;
+                            properties.SetFloat("_SurfaceExposure", exposure);
+                            if (category == 1 || category == 3)
+                                properties.SetVector("_SurfaceTint", new Vector4(0.90f, 0.94f, 1.25f, 1f));
+                            else if (cabinetPanel || microwavePart)
+                                properties.SetVector("_SurfaceTint", new Vector4(1.12f, 0.99f, 0.83f, 1f));
+                            renderer.SetPropertyBlock(properties);
+                        }
                         if (name.Equals("FrontDoor_Door", StringComparison.OrdinalIgnoreCase)) frontDoorObject = obj;
                         if (name.Equals("FrontDoor_Post", StringComparison.OrdinalIgnoreCase)) frontFrame = mesh.bounds;
                         if (name.Equals("Door_slide", StringComparison.OrdinalIgnoreCase)) slideFrame = mesh.bounds;
@@ -131,9 +182,10 @@ namespace PartyQuest
                         {
                             if (FurnitureNeedsCollision(name))
                             {
-                                var collider = obj.AddComponent<BoxCollider>();
-                                collider.center = mesh.bounds.center;
-                                collider.size = mesh.bounds.size;
+                                // Combined furniture can surround an entire walkable space.
+                                // Use its actual surfaces so the open areas stay traversable.
+                                var collider = obj.AddComponent<MeshCollider>();
+                                collider.sharedMesh = mesh;
                             }
                         }
                         else if (category != 7)
@@ -240,36 +292,61 @@ namespace PartyQuest
         private static bool FurnitureNeedsCollision(string name)
         {
             name = name.ToLowerInvariant();
-            return name.Contains("sofa") || name.Contains("couch") || name.Contains("chair") ||
+            return name == "bodyexternal" || name.Contains("sofa") || name.Contains("couch") || name.Contains("chair") ||
                 name.Contains("bed") || name.Contains("desk") || name.Contains("table") ||
                 name.Contains("cabinet") || name.Contains("drawer") || name.Contains("shelf") || name.Contains("fridge") ||
                 name.Contains("counter") || name.Contains("dresser") || name.Contains("sink") ||
                 name.Contains("armchair") || name.Contains("kitchen") || name.Contains("bathtub") || name.Contains("toilet");
         }
 
-        private static bool IsGardenPlant(string name)
+        private static bool IsMicrowavePart(string name)
         {
-            name = name.ToLowerInvariant();
-            return name.StartsWith("bush_") || name.StartsWith("plant_") ||
-                name.StartsWith("f_grass_") || name.StartsWith("spurgegrass") ||
-                name.StartsWith("fernsmini") || name.StartsWith("chamomileflowers") ||
-                name.StartsWith("blindnessflowers");
+            switch (name.ToLowerInvariant())
+            {
+                case "bodyexternal":
+                case "doorexternal":
+                case "doorinside":
+                case "glass":
+                case "mechanism":
+                case "hinges":
+                case "topbutton":
+                case "bottombutton":
+                case "turntable":
+                    return true;
+                default: return false;
+            }
         }
 
-        private static void ClearHouseVegetation(Transform plant, Bounds bounds)
+        private static bool IsKnifeBlockPart(string name)
         {
-            if (bounds.size.y > 4f || bounds.size.x > 8f || bounds.size.z > 8f ||
-                bounds.max.y < 0.45f || bounds.min.y > 3f) return;
-            const float left = -9.0f, right = 9.0f, back = -5.8f, front = 5.3f;
-            if (bounds.max.x <= left || bounds.min.x >= right ||
-                bounds.max.z <= back || bounds.min.z >= front) return;
-            float[] distance = { bounds.max.x - left, right - bounds.min.x,
-                                 bounds.max.z - back, front - bounds.min.z };
-            int side = 0;
-            for (int i = 1; i < distance.Length; i++) if (distance[i] < distance[side]) side = i;
-            if (distance[side] > 2.5f) return;
-            Vector3[] directions = { Vector3.left, Vector3.right, Vector3.back, Vector3.forward };
-            plant.localPosition += directions[side] * (distance[side] + 0.12f);
+            switch (name.ToLowerInvariant())
+            {
+                case "block_lp":
+                case "knife_lp":
+                case "knife1_lp":
+                case "knife2_lp":
+                    return true;
+                default: return false;
+            }
+        }
+
+        private static bool IsUpperKitchenContent(string name, Bounds bounds)
+        {
+            var p = bounds.center;
+            if (p.x < 1.45f || p.x > 2.8f || p.y < 1.8f || p.y > 2.8f ||
+                p.z < -4.5f || p.z > -3.7f) return false;
+            name = name.ToLowerInvariant();
+            return name.StartsWith("plate") || name.StartsWith("canned05food") ||
+                name.StartsWith("bottle01condiment");
+        }
+
+        private static bool IsLooseCounterFruit(string name, Bounds bounds)
+        {
+            var p = bounds.center;
+            if (p.x < 2.2f || p.x > 2.45f || p.y < 1.19f || p.y > 1.3f ||
+                p.z < -4.4f || p.z > -4.1f) return false;
+            return name.StartsWith("Pear_prefab", StringComparison.OrdinalIgnoreCase) ||
+                name.StartsWith("Banana_prefab", StringComparison.OrdinalIgnoreCase);
         }
 
         private static bool CanPickUp(string name)
