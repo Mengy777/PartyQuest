@@ -31,9 +31,7 @@ namespace PartyQuest
                 var staticRoot = new GameObject("Static environment");
                 staticRoot.transform.SetParent(root.transform, false);
                 GameObject frontDoorObject = null;
-                GameObject interiorDoorTemplate = null;
                 Bounds? frontFrame = null, slideFrame = null;
-                Bounds? interiorFrameA = null, interiorFrameB = null;
                 GameObject slideLeft = null, slideRight = null, glassLeft = null, glassRight = null;
                 using (var reader = new BinaryReader(new MemoryStream(asset.bytes), Encoding.UTF8))
                 {
@@ -52,10 +50,7 @@ namespace PartyQuest
                         int subCount = reader.ReadUInt16();
                         if (category > 7 || vertexCount == 0 || vertexCount > 5000000 || subCount == 0 || subCount > 256)
                             throw new InvalidDataException("Invalid mesh header.");
-                        bool door = category == 5 &&
-                            (name.Equals("FrontDoor_Door", StringComparison.OrdinalIgnoreCase) ||
-                             name.Equals("Door", StringComparison.OrdinalIgnoreCase) ||
-                             name.StartsWith("LP_Kitchen_", StringComparison.OrdinalIgnoreCase));
+                        bool door = category == 5 && name.Equals("FrontDoor_Door", StringComparison.OrdinalIgnoreCase);
                         bool movable = category == 6 && CanPickUp(name);
                         var vertices = new Vector3[(int)vertexCount];
                         var normals = new Vector3[(int)vertexCount];
@@ -112,18 +107,15 @@ namespace PartyQuest
                         if (movable) obj.transform.localPosition = objectCenter;
                         if (category == 7 && IsGardenPlant(name))
                             ClearHouseVegetation(obj.transform, mesh.bounds);
-                        obj.AddComponent<MeshFilter>().sharedMesh = mesh;
-                        obj.AddComponent<MeshRenderer>().sharedMaterials = materials;
                         if (name == "InteriorDoorTemplate")
                         {
-                            interiorDoorTemplate = obj;
                             obj.SetActive(false);
                             continue;
                         }
+                        obj.AddComponent<MeshFilter>().sharedMesh = mesh;
+                        obj.AddComponent<MeshRenderer>().sharedMaterials = materials;
                         if (name.Equals("FrontDoor_Door", StringComparison.OrdinalIgnoreCase)) frontDoorObject = obj;
                         if (name.Equals("FrontDoor_Post", StringComparison.OrdinalIgnoreCase)) frontFrame = mesh.bounds;
-                        if (name.Equals("DoorFrameA", StringComparison.OrdinalIgnoreCase)) interiorFrameA = mesh.bounds;
-                        if (name.Equals("DoorFrameB", StringComparison.OrdinalIgnoreCase)) interiorFrameB = mesh.bounds;
                         if (name.Equals("Door_slide", StringComparison.OrdinalIgnoreCase)) slideFrame = mesh.bounds;
                         if (name.Equals("DoorSlide_L", StringComparison.OrdinalIgnoreCase)) slideLeft = obj;
                         if (name.Equals("DoorSlide_R", StringComparison.OrdinalIgnoreCase)) slideRight = obj;
@@ -164,12 +156,6 @@ namespace PartyQuest
                 }
                 if (frontDoorObject != null && frontFrame.HasValue)
                     CloseFrontDoor(frontDoorObject, frontFrame.Value);
-                var doorTemplate = interiorDoorTemplate != null ? interiorDoorTemplate : frontDoorObject;
-                if (doorTemplate != null)
-                {
-                    if (interiorFrameA.HasValue) CreateInteriorDoor(root.transform, doorTemplate, interiorFrameA.Value);
-                    if (interiorFrameB.HasValue) CreateInteriorDoor(root.transform, doorTemplate, interiorFrameB.Value);
-                }
                 if (slideFrame.HasValue && slideLeft != null && slideRight != null)
                 {
                     var frame = slideFrame.Value;
@@ -249,39 +235,6 @@ namespace PartyQuest
             if (glass != null) glass.transform.SetParent(group.transform, true);
             group.transform.localPosition = new Vector3(centerX - center.x, 0, centerZ - center.z);
             group.AddComponent<DoorHinge>().SetSlide(opening);
-        }
-
-        private static void CreateInteriorDoor(Transform parent, GameObject template, Bounds frame)
-        {
-            var mesh = template.GetComponent<MeshFilter>().sharedMesh;
-            var size = mesh.bounds.size;
-            bool sourceX = size.x >= size.z;
-            bool targetX = frame.size.x >= frame.size.z;
-            float width = (targetX ? frame.size.x : frame.size.z) - 0.18f;
-            float height = frame.size.y - 0.20f;
-            if (width < 0.5f || height < 1.5f || size.y < 0.01f || Mathf.Min(size.x, size.z) < 0.001f) return;
-            var sourceAxis = sourceX ? Vector3.right : Vector3.forward;
-            var targetAxis = targetX ? Vector3.right : Vector3.forward;
-            var rotation = Quaternion.FromToRotation(sourceAxis, targetAxis);
-            var scale = sourceX
-                ? new Vector3(width / size.x, height / size.y, 0.10f / size.z)
-                : new Vector3(0.10f / size.x, height / size.y, width / size.z);
-            var center = frame.center;
-            center.y = frame.min.y + 0.08f + height * 0.5f;
-            var hingePosition = center - targetAxis * (width * 0.5f);
-            hingePosition.y = frame.min.y + 0.08f;
-            var hinge = new GameObject("Interior door");
-            hinge.transform.SetParent(parent, false);
-            hinge.transform.localPosition = hingePosition;
-            var leaf = new GameObject("Door panel");
-            leaf.transform.SetParent(hinge.transform, false);
-            leaf.transform.localRotation = rotation;
-            leaf.transform.localScale = scale;
-            leaf.transform.localPosition = center - rotation * Vector3.Scale(mesh.bounds.center, scale) - hingePosition;
-            leaf.AddComponent<MeshFilter>().sharedMesh = mesh;
-            leaf.AddComponent<MeshRenderer>().sharedMaterials = template.GetComponent<MeshRenderer>().sharedMaterials;
-            leaf.AddComponent<MeshCollider>().sharedMesh = mesh;
-            hinge.AddComponent<DoorHinge>();
         }
 
         private static Vector3 ReadVector(BinaryReader reader)

@@ -6,7 +6,7 @@ namespace PartyQuest
 {
     public sealed class HouseWorld : MonoBehaviour
     {
-        public const string BuildId = "1.2 Night house";
+        public const string BuildId = "1.3 House and hands";
 
         public MapVariant ActiveVariant { get; private set; } = MapVariant.Base;
         public bool WinterAvailable { get; private set; }
@@ -48,7 +48,7 @@ namespace PartyQuest
                 floor.name = "Error screen floor";
                 floor.transform.position = new Vector3(0, -0.12f, 0);
                 floor.transform.localScale = new Vector3(8, 0.24f, 8);
-                AddText(transform, "PartyQuest 1.2\nMap could not be loaded", new Vector3(0, 1.6f, 2.5f), 0.10f);
+                AddText(transform, "PartyQuest 1.3\nMap could not be loaded", new Vector3(0, 1.6f, 2.5f), 0.10f);
             }
 
             var winter = WinterContent.Load();

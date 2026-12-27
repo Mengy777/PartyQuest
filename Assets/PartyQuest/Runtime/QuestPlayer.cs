@@ -94,6 +94,7 @@ namespace PartyQuest
 
         private void Update()
         {
+            mapMenu.Update();
             if (transform.position.y < -8f)
             {
                 motor.enabled = false;
@@ -248,7 +249,8 @@ namespace PartyQuest
             private readonly InputAction rotation;
             private readonly InputAction grip;
             private readonly InputAction trigger;
-            private readonly GameObject visual;
+            private readonly InputAction thumb;
+            private readonly ProceduralHand visual;
             private readonly GameObject beam;
             private readonly GameObject marker;
             private readonly bool canTeleport;
@@ -264,16 +266,11 @@ namespace PartyQuest
                 rotation = player.Action(hand + " rotation", path + "deviceRotation");
                 grip = player.Action(hand + " grip", path + "grip");
                 trigger = player.Action(hand + " trigger", path + "trigger");
+                thumb = player.Action(hand + " thumb", path + "primaryButton");
                 Pose = new GameObject(hand).transform;
                 Pose.SetParent(player.transform, false);
-                visual = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                visual.name = "Controller marker";
-                visual.transform.SetParent(Pose, false);
-                visual.transform.localScale = new Vector3(0.07f, 0.06f, 0.16f);
-                UnityEngine.Object.Destroy(visual.GetComponent<Collider>());
-                visual.GetComponent<Renderer>().sharedMaterial = SurfaceMaterials.Create(new Color(0.65f, 0.72f, 0.75f));
-                visual.layer = 2;
-                visual.SetActive(false);
+                visual = new ProceduralHand(Pose, hand == "RightHand");
+                visual.Root.SetActive(false);
                 canTeleport = hand == "RightHand";
                 beam = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 beam.name = "Pointer beam";
@@ -291,7 +288,7 @@ namespace PartyQuest
 
             public void UpdatePose(float height)
             {
-                visual.SetActive(true);
+                visual.Root.SetActive(true);
                 Pose.localPosition = position.ReadValue<Vector3>() + Vector3.up * height;
                 var q = rotation.ReadValue<Quaternion>();
                 if (Quaternion.Dot(q, q) > 0.1f) Pose.localRotation = q;
@@ -300,6 +297,8 @@ namespace PartyQuest
             public void Tick(MapSelectionMenu menu)
             {
                 UpdatePointer();
+                visual.SetPose(grip.ReadValue<float>(), trigger.ReadValue<float>(),
+                    thumb.ReadValue<float>(), Time.deltaTime);
                 bool pressing = trigger.ReadValue<float>() > 0.7f;
                 if (menu.IsOpen)
                 {
@@ -360,6 +359,17 @@ namespace PartyQuest
             public void Dispose()
             {
                 if (held != null) held.Release(Vector3.zero);
+                visual.Dispose();
+                if (beam != null)
+                {
+                    UnityEngine.Object.Destroy(beam.GetComponent<Renderer>().sharedMaterial);
+                    UnityEngine.Object.Destroy(beam);
+                }
+                if (marker != null)
+                {
+                    UnityEngine.Object.Destroy(marker.GetComponent<Renderer>().sharedMaterial);
+                    UnityEngine.Object.Destroy(marker);
+                }
             }
         }
     }

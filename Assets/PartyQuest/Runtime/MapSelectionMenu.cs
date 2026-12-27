@@ -1,14 +1,23 @@
+using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace PartyQuest
 {
-    // A world-space menu usable with either controller or the desktop preview.
+    // Labels use a fixed-resolution font atlas and are fitted to their own bounds.
     public sealed class MapSelectionMenu
     {
+        private const int FontSize = 96;
+        private const string Glyphs = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_yyyabcdefghijklmnopqrstuvwxyz{|}~";
+        private readonly List<LabelMesh> labels = new List<LabelMesh>();
+        private readonly List<Material> materials = new List<Material>();
         private GameObject root;
         private Collider baseButton, winterButton, closeButton;
-        private Material panelMaterial, buttonMaterial, selectedMaterial, disabledMaterial;
         private HouseWorld world;
+        private Font font;
+        private Material textMaterial;
+        private Shader shader;
+        private bool fontDirty;
 
         public bool IsOpen => root != null;
 
@@ -16,21 +25,60 @@ namespace PartyQuest
         {
             if (IsOpen || currentWorld == null) return;
             world = currentWorld;
+            Build(head, world.ActiveVariant, world.WinterAvailable);
+        }
+
+#if UNITY_EDITOR
+        public void ShowPreview(Transform head, MapVariant active, bool winterAvailable)
+        {
+            if (!IsOpen) Build(head, active, winterAvailable);
+        }
+#endif
+
+        private void Build(Transform head, MapVariant active, bool winterAvailable)
+        {
+            font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            shader = Resources.Load<Shader>("PartyQuestMenu");
+            if (font == null || shader == null || !shader.isSupported)
+            {
+                Debug.LogError("PartyQuest map menu font or shader is unavailable.");
+                return;
+            }
+            font.RequestCharactersInTexture(Glyphs, FontSize, FontStyle.Normal);
+            Font.textureRebuilt += OnFontRebuilt;
             var forward = Vector3.ProjectOnPlane(head.forward, Vector3.up).normalized;
             if (forward.sqrMagnitude < 0.1f) forward = Vector3.forward;
             root = new GameObject("Map selection");
             root.transform.SetPositionAndRotation(head.position + forward * 1.6f, Quaternion.LookRotation(forward, Vector3.up));
-            panelMaterial = SurfaceMaterials.Create(new Color(0.08f, 0.11f, 0.16f));
-            buttonMaterial = SurfaceMaterials.Create(new Color(0.16f, 0.23f, 0.30f));
-            selectedMaterial = SurfaceMaterials.Create(new Color(0.13f, 0.46f, 0.45f));
-            disabledMaterial = SurfaceMaterials.Create(new Color(0.20f, 0.21f, 0.24f));
-            Box("Panel", Vector3.zero, new Vector3(1.3f, 0.89f, 0.045f), panelMaterial);
-            Label("Map selection", new Vector3(0, 0.33f, -0.03f), 0.048f, Color.white);
-            baseButton = Button("Base map", 0.14f, world.ActiveVariant == MapVariant.Base ? selectedMaterial : buttonMaterial);
-            winterButton = Button(world.WinterAvailable ? "Winter DLC" : "Winter DLC (unavailable)", -0.05f,
-                !world.WinterAvailable ? disabledMaterial : world.ActiveVariant == MapVariant.Winter ? selectedMaterial : buttonMaterial);
-            closeButton = Button("Close", -0.24f, buttonMaterial);
-            Label("Select with trigger", new Vector3(0, -0.38f, -0.03f), 0.024f, new Color(0.75f, 0.82f, 0.88f));
+
+            var panel = CreateMaterial(new Color(0.035f, 0.055f, 0.085f));
+            var normal = CreateMaterial(new Color(0.12f, 0.19f, 0.26f));
+            var selected = CreateMaterial(new Color(0.04f, 0.36f, 0.32f));
+            var disabled = CreateMaterial(new Color(0.09f, 0.12f, 0.16f));
+            var accent = CreateMaterial(new Color(0.15f, 0.70f, 0.61f));
+            textMaterial = CreateMaterial(Color.white, true);
+            Box("Panel", Vector3.zero, new Vector3(1.38f, 0.94f, 0.035f), panel);
+            Label("Map selection", new Vector3(0, 0.345f, -0.023f), 1.10f, 0.071f, Color.white);
+            Box("Divider", new Vector3(0, 0.255f, -0.025f), new Vector3(1.12f, 0.006f, 0.005f), accent);
+            baseButton = Button("Base map", 0.115f, 1.12f, active == MapVariant.Base ? selected : normal, Color.white);
+            winterButton = Button("Winter DLC", -0.085f, 1.12f,
+                !winterAvailable ? disabled : active == MapVariant.Winter ? selected : normal,
+                winterAvailable ? Color.white : new Color(0.70f, 0.75f, 0.80f));
+            Label(winterAvailable ? "Select with trigger" : "Winter content not installed",
+                new Vector3(0, -0.215f, -0.024f), 1.12f, 0.038f, new Color(0.72f, 0.80f, 0.85f));
+            closeButton = Button("Close", -0.345f, 0.48f, normal, Color.white, 0.105f);
+            RebuildLabels();
+        }
+
+        private Material CreateMaterial(Color color, bool atlas = false)
+        {
+            var material = new Material(shader);
+            material.SetColor("_Color", color);
+            material.SetFloat("_UseAtlas", atlas ? 1 : 0);
+            material.SetFloat("_ZWrite", atlas ? 0 : 1);
+            material.renderQueue = atlas ? 3100 : 2000;
+            materials.Add(material);
+            return material;
         }
 
         private GameObject Box(string name, Vector3 position, Vector3 scale, Material material)
@@ -44,30 +92,52 @@ namespace PartyQuest
             return box;
         }
 
-        private Collider Button(string text, float y, Material material)
+        private Collider Button(string text, float y, float width, Material material, Color color, float height = 0.15f)
         {
-            var box = Box(text, new Vector3(0, y, -0.045f), new Vector3(1.08f, 0.15f, 0.035f), material);
-            Label(text, new Vector3(0, y, -0.067f), 0.035f, Color.white);
+            var box = Box(text, new Vector3(0, y, -0.037f), new Vector3(width, height, 0.028f), material);
+            Label(text, new Vector3(0, y, -0.055f), width * 0.86f, height * 0.42f, color);
             return box.GetComponent<Collider>();
         }
 
-        private void Label(string text, Vector3 position, float size, Color color)
+        private void Label(string text, Vector3 position, float width, float height, Color color)
         {
-            var obj = new GameObject("Label");
+            var obj = new GameObject(text + " label");
             obj.transform.SetParent(root.transform, false);
             obj.transform.localPosition = position;
-            var label = obj.AddComponent<TextMesh>();
-            label.text = text;
-            label.fontSize = 48;
-            label.characterSize = size;
-            label.anchor = TextAnchor.MiddleCenter;
-            label.alignment = TextAlignment.Center;
-            label.color = color;
+            var mesh = new Mesh { name = "Menu label " + text };
+            obj.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var renderer = obj.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial = textMaterial;
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            labels.Add(new LabelMesh(text, width, height, color, mesh));
+        }
+
+        private void OnFontRebuilt(Font changed)
+        {
+            if (changed == font) fontDirty = true;
+        }
+
+        public void Update()
+        {
+            if (IsOpen && fontDirty)
+            {
+                font.RequestCharactersInTexture(Glyphs, FontSize, FontStyle.Normal);
+                RebuildLabels();
+            }
+        }
+
+        private void RebuildLabels()
+        {
+            if (font.material != null) textMaterial.SetTexture("_MainTex", font.material.mainTexture);
+            foreach (var label in labels) label.Rebuild(font, FontSize);
+            fontDirty = false;
         }
 
         public void SelectAt(Vector3 origin, Vector3 direction)
         {
-            if (!IsOpen || !Physics.Raycast(origin, direction, out var hit, 5f, ~4, QueryTriggerInteraction.Ignore)) return;
+            if (!IsOpen || world == null ||
+                !Physics.Raycast(origin, direction, out var hit, 5f, ~4, QueryTriggerInteraction.Ignore)) return;
             if (hit.collider == closeButton) { Close(); return; }
             if (hit.collider == baseButton) Choose(MapVariant.Base);
             else if (hit.collider == winterButton && world.WinterAvailable) Choose(MapVariant.Winter);
@@ -82,14 +152,84 @@ namespace PartyQuest
 
         public void Close()
         {
-            if (root != null) Object.Destroy(root);
+            Font.textureRebuilt -= OnFontRebuilt;
+            foreach (var label in labels) Release(label.Mesh);
+            labels.Clear();
+            foreach (var material in materials) Release(material);
+            materials.Clear();
+            Release(root);
             root = null;
             world = null;
-            if (panelMaterial != null) Object.Destroy(panelMaterial);
-            if (buttonMaterial != null) Object.Destroy(buttonMaterial);
-            if (selectedMaterial != null) Object.Destroy(selectedMaterial);
-            if (disabledMaterial != null) Object.Destroy(disabledMaterial);
-            panelMaterial = buttonMaterial = selectedMaterial = disabledMaterial = null;
+            font = null;
+            textMaterial = null;
+            fontDirty = false;
+        }
+
+        private static void Release(Object obj)
+        {
+            if (obj == null) return;
+            if (Application.isPlaying) Object.Destroy(obj);
+            else Object.DestroyImmediate(obj);
+        }
+
+        private sealed class LabelMesh
+        {
+            public readonly Mesh Mesh;
+            private readonly string text;
+            private readonly float width, height;
+            private readonly Color color;
+
+            public LabelMesh(string text, float width, float height, Color color, Mesh mesh)
+            {
+                this.text = text;
+                this.width = width;
+                this.height = height;
+                this.color = color;
+                Mesh = mesh;
+            }
+
+            public void Rebuild(Font font, int size)
+            {
+                var vertices = new List<Vector3>();
+                var uv = new List<Vector2>();
+                var indices = new List<int>();
+                float pen = 0, minX = float.MaxValue, minY = float.MaxValue;
+                float maxX = float.MinValue, maxY = float.MinValue;
+                foreach (char c in text)
+                {
+                    if (!font.GetCharacterInfo(c, out var glyph, size, FontStyle.Normal)) continue;
+                    if (glyph.maxX > glyph.minX && glyph.maxY > glyph.minY)
+                    {
+                        float x0 = pen + glyph.minX, x1 = pen + glyph.maxX;
+                        float y0 = glyph.minY, y1 = glyph.maxY;
+                        int n = vertices.Count;
+                        vertices.Add(new Vector3(x0, y0, 0)); vertices.Add(new Vector3(x1, y0, 0));
+                        vertices.Add(new Vector3(x1, y1, 0)); vertices.Add(new Vector3(x0, y1, 0));
+                        uv.Add(glyph.uvBottomLeft); uv.Add(glyph.uvBottomRight);
+                        uv.Add(glyph.uvTopRight); uv.Add(glyph.uvTopLeft);
+                        indices.Add(n); indices.Add(n + 2); indices.Add(n + 1);
+                        indices.Add(n); indices.Add(n + 3); indices.Add(n + 2);
+                        minX = Mathf.Min(minX, x0); maxX = Mathf.Max(maxX, x1);
+                        minY = Mathf.Min(minY, y0); maxY = Mathf.Max(maxY, y1);
+                    }
+                    pen += glyph.advance;
+                }
+                if (vertices.Count == 0) { Mesh.Clear(); return; }
+                float scale = Mathf.Min(width / (maxX - minX), height / (maxY - minY));
+                var center = new Vector3((minX + maxX) * 0.5f, (minY + maxY) * 0.5f, 0);
+                var colors = new Color[vertices.Count];
+                for (int i = 0; i < vertices.Count; i++)
+                {
+                    vertices[i] = (vertices[i] - center) * scale;
+                    colors[i] = color;
+                }
+                Mesh.Clear();
+                Mesh.SetVertices(vertices);
+                Mesh.SetUVs(0, uv);
+                Mesh.colors = colors;
+                Mesh.SetTriangles(indices, 0);
+                Mesh.RecalculateBounds();
+            }
         }
     }
 }

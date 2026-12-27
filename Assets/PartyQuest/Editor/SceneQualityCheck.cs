@@ -11,7 +11,7 @@ namespace PartyQuest.Editor
         public static void Run()
         {
             if (Application.isBatchMode) QualitySettings.globalTextureMipmapLimit = 2;
-            string directory = Path.GetFullPath(".cache/previews/1.2");
+            string directory = Path.GetFullPath(".cache/previews/1.3");
             Directory.CreateDirectory(directory);
             var sky = Resources.Load<Shader>("PartyQuestNightSky");
             if (sky == null || !sky.isSupported) throw new InvalidOperationException("Night sky shader is unavailable.");
@@ -24,7 +24,7 @@ namespace PartyQuest.Editor
                 throw new InvalidOperationException("Could not load the exported map.");
             int doors = root.GetComponentsInChildren<DoorHinge>().Length;
             int pickups = root.GetComponentsInChildren<Grabbable>().Length;
-            if (doors < 3 || pickups < 1) throw new InvalidOperationException("Scene interactions are missing.");
+            if (doors != 3 || pickups < 1) throw new InvalidOperationException("Scene interactions are missing.");
             Debug.Log($"PartyQuest preview environment loaded. Doors: {doors}, pickups: {pickups}.");
             var cameraObject = new GameObject("Preview camera");
             var camera = cameraObject.AddComponent<Camera>();
