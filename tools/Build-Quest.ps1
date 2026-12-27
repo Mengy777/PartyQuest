@@ -1,6 +1,7 @@
 param(
     [string] $UnityPath = '',
-    [switch] $ConfigureOnly
+    [switch] $ConfigureOnly,
+    [switch] $BuildOnly
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Unity-Environment.ps1')
@@ -28,7 +29,9 @@ function Invoke-PartyQuestUnity([string] $Method, [string] $LogName) {
 }
 Push-Location $PartyQuestRoot
 try {
-    Invoke-PartyQuestUnity 'PartyQuest.Editor.ProjectSetup.Configure' 'configure.log'
+    if (-not $BuildOnly) {
+        Invoke-PartyQuestUnity 'PartyQuest.Editor.ProjectSetup.Configure' 'configure.log'
+    }
     if (-not $ConfigureOnly) {
         Invoke-PartyQuestUnity 'PartyQuest.Editor.ProjectSetup.BuildQuest' 'build.log'
         Write-Output "APK: $(Join-Path $PartyQuestRoot 'Builds\PartyQuest.apk')"

@@ -7,7 +7,6 @@ namespace PartyQuest
     public sealed class HouseWorld : MonoBehaviour
     {
         private readonly Dictionary<string, Material> materials = new Dictionary<string, Material>();
-        private Material baseMaterial;
         private Transform world;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -153,12 +152,10 @@ namespace PartyQuest
             obj.transform.localPosition = position;
             obj.transform.localScale = size;
             var renderer = obj.GetComponent<Renderer>();
-            if (baseMaterial == null) baseMaterial = renderer.sharedMaterial;
             if (!materials.TryGetValue(color, out var material))
             {
-                material = new Material(baseMaterial);
                 ColorUtility.TryParseHtmlString("#" + color, out var parsed);
-                material.color = parsed;
+                material = SurfaceMaterials.Create(parsed, name.Contains("Floor"));
                 materials.Add(color, material);
             }
             renderer.sharedMaterial = material;

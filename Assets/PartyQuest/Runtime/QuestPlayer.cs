@@ -222,6 +222,7 @@ namespace PartyQuest
                 visual.transform.SetParent(Pose, false);
                 visual.transform.localScale = new Vector3(0.07f, 0.06f, 0.16f);
                 UnityEngine.Object.Destroy(visual.GetComponent<Collider>());
+                visual.GetComponent<Renderer>().sharedMaterial = SurfaceMaterials.Create(new Color(0.65f, 0.72f, 0.75f));
                 visual.layer = 2;
                 visual.SetActive(false);
                 canTeleport = hand == "RightHand";
@@ -229,13 +230,13 @@ namespace PartyQuest
                 beam.name = "Pointer beam";
                 beam.layer = 2;
                 UnityEngine.Object.Destroy(beam.GetComponent<Collider>());
-                beam.GetComponent<Renderer>().material.color = new Color(0.25f, 0.85f, 0.76f);
+                beam.GetComponent<Renderer>().sharedMaterial = SurfaceMaterials.Create(new Color(0.25f, 0.85f, 0.76f));
                 beam.SetActive(false);
                 marker = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
                 marker.name = "Teleport marker";
                 marker.layer = 2;
                 UnityEngine.Object.Destroy(marker.GetComponent<Collider>());
-                marker.GetComponent<Renderer>().material.color = new Color(0.3f, 0.9f, 0.65f);
+                marker.GetComponent<Renderer>().sharedMaterial = SurfaceMaterials.Create(new Color(0.3f, 0.9f, 0.65f));
                 marker.SetActive(false);
             }
 

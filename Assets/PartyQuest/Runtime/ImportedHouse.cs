@@ -22,10 +22,6 @@ namespace PartyQuest
             Material[] materials = null;
             try
             {
-                var primitive = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                var baseMaterial = primitive.GetComponent<Renderer>().sharedMaterial;
-                primitive.SetActive(false);
-                UnityEngine.Object.Destroy(primitive);
                 materials = new Material[12];
                 Vector3? frontDoor = null;
 
@@ -94,9 +90,7 @@ namespace PartyQuest
                         if (materials[materialIndex] == null)
                         {
                             if (category == 6) color = FurnitureColor(materialIndex);
-                            materials[materialIndex] = new Material(baseMaterial) { color = color };
-                            if (materials[materialIndex].HasProperty("_Glossiness"))
-                                materials[materialIndex].SetFloat("_Glossiness", category == 4 ? 0.65f : 0.18f);
+                            materials[materialIndex] = SurfaceMaterials.Create(color, category == 1);
                         }
                         renderer.sharedMaterial = materials[materialIndex];
 
