@@ -15,7 +15,11 @@ namespace PartyQuest
             spawn = Vector3.zero;
             facing = Quaternion.identity;
             var asset = Resources.Load<TextAsset>(ResourcePath);
-            if (asset == null) return false;
+            if (asset == null)
+            {
+                Debug.LogError("PartyQuest map resource is missing: " + ResourcePath);
+                return false;
+            }
             var root = new GameObject("House Party environment");
             root.transform.SetParent(parent, false);
             SceneAppearance appearance = null;
@@ -26,7 +30,6 @@ namespace PartyQuest
                 lifetime.appearance = appearance;
                 var staticRoot = new GameObject("Static environment");
                 staticRoot.transform.SetParent(root.transform, false);
-                Vector3? frontDoor = null;
                 using (var reader = new BinaryReader(new MemoryStream(asset.bytes), Encoding.UTF8))
                 {
                     if (Encoding.ASCII.GetString(reader.ReadBytes(4)) != "PQM3")
@@ -118,16 +121,15 @@ namespace PartyQuest
                             var hinge = obj.AddComponent<DoorHinge>();
                             if (name.EndsWith("_R", StringComparison.OrdinalIgnoreCase)) hinge.SetDirection(-1f);
                         }
-                        if (name.Equals("FrontDoor_Door", StringComparison.OrdinalIgnoreCase))
-                            frontDoor = bounds.center + pivot;
                     }
                 }
                 try { StaticBatchingUtility.Combine(staticRoot); }
                 catch (Exception e) { Debug.LogWarning("Static batching unavailable: " + e.Message); }
                 Resources.UnloadAsset(asset);
                 Physics.SyncTransforms();
-                spawn = FindSpawn(frontDoor ?? new Vector3(-3, 0, -2));
-                var direction = Vector3.ProjectOnPlane(-spawn, Vector3.up);
+                // Start in the living room shown in the scene preview.
+                spawn = FindSpawn(new Vector3(5f, 0f, 1f));
+                var direction = Vector3.ProjectOnPlane(new Vector3(7.5f, 0f, 2.5f) - spawn, Vector3.up);
                 if (direction.sqrMagnitude > 0.01f) facing = Quaternion.LookRotation(direction.normalized);
                 Debug.Log("Loaded textured local house environment.");
                 return true;
@@ -156,10 +158,8 @@ namespace PartyQuest
                 name.Contains("armchair") || name.Contains("kitchen") || name.Contains("bathtub") || name.Contains("toilet");
         }
 
-        private static Vector3 FindSpawn(Vector3 entrance)
+        private static Vector3 FindSpawn(Vector3 preferred)
         {
-            var inward = Vector3.ProjectOnPlane(-entrance, Vector3.up).normalized;
-            var preferred = entrance + inward * 1.6f;
             var candidates = new System.Collections.Generic.List<Vector3> { preferred };
             for (int x = -10; x <= 10; x++)
                 for (int z = -7; z <= 7; z++)

@@ -45,6 +45,8 @@ namespace PartyQuest.Editor
             PlayerSettings.colorSpace = ColorSpace.Linear;
             PlayerSettings.companyName = "PartyQuest";
             PlayerSettings.productName = "PartyQuest";
+            PlayerSettings.bundleVersion = "1.1";
+            PlayerSettings.Android.bundleVersionCode = 2;
             PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "org.partyquest.vr");
             PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
@@ -149,6 +151,30 @@ namespace PartyQuest.Editor
                 throw new Exception("Quest APK build failed. See the Unity log.");
             Debug.Log("Quest APK created at " + ApkPath);
 #endif
+        }
+
+        public static void ExportQuestProject()
+        {
+            Configure();
+            if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.Android)
+                throw new InvalidOperationException("Launch Unity with -buildTarget Android.");
+            bool previous = EditorUserBuildSettings.exportAsGoogleAndroidProject;
+            try
+            {
+                EditorUserBuildSettings.exportAsGoogleAndroidProject = true;
+                string output = Path.GetFullPath(".cache/android-export-1.1");
+                var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+                {
+                    scenes = new[] { ScenePath },
+                    locationPathName = output,
+                    target = BuildTarget.Android,
+                    options = BuildOptions.CompressWithLz4
+                });
+                if (report.summary.result != BuildResult.Succeeded)
+                    throw new Exception("Quest Android project export failed.");
+                Debug.Log("Quest Android project exported to " + output);
+            }
+            finally { EditorUserBuildSettings.exportAsGoogleAndroidProject = previous; }
         }
     }
 }

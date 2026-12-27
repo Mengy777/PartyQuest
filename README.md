@@ -32,6 +32,10 @@ python -B .\tools\Validate-GameMap.py
 
 APK сохраняется в Builds/PartyQuest.apk. Кэши и журналы сборки размещаются в .cache. Для одной настройки добавьте -ConfigureOnly, для сборки без отдельного этапа настройки добавьте -BuildOnly.
 
+В версии 1.1 при успешной загрузке карты на восемь секунд появляется отметка «PartyQuest 1.1 Textured house». При ошибке загрузки приложение показывает сообщение и пишет причину в журнал Unity.
+
+Если упаковка Gradle задерживается, можно экспортировать Android-проект через метод PartyQuest.Editor.ProjectSetup.ExportQuestProject в Unity. Скрипты tools/Compile-QuestExport.ps1 и tools/Pack-QuestExport.py позволяют собрать IL2CPP и упаковать экспорт с существующим APK той же конфигурации Android. Упаковка требует локального ключа подписи и инструментов Android SDK.
+
 В редакторе доступны PartyQuest > Configure project и PartyQuest > Build Quest APK. Без гарнитуры доступны WASD, обзор правой кнопкой мыши и E для двери.
 
 ## Публикация
