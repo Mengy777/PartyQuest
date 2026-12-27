@@ -20,17 +20,26 @@ EXTRA = (
     (5, r"(?:doorframe[a-z_0-9]*|interiordoorframe|doorexternal|doorinside|doorslide(?:_glass)?_[lr]|entrydoor|frontdoor_post|frontdoorwayconnector|outdoorsliderconnector|sm_door_(?:bottom|top)|cabinetdoor_(?:topnarrow)_[lr]_lp)"),
     (6, r"(?:porch_stool|garage(?:box(?:[abc]|cap[ab]|empty[ab]|filled_lod0|small[ab]|smallemptyb|smallfilled_lod0)?|shelfa_lod0|table_mdl|connector|threshold|cabinets)|toilet(?:_closed)?|toiletpaper|toilettable|bathtub(?:_long)?|doormat|kitchenborder|shelf1_a|clock(?:_glass|_lod0)|wallclock_modern_0001|lamp3_on|lightbulb|airvent(?: (?:downstairs|upstairs)guestbathroom)?|lp_kitchen_[a-h]_mdl|tableset_(?:wooddish|water|vase|coffe|paperbag|candle))"),
     (7, r"(?:background_(?:house_[ab]|bush_6x)|tree_(?:billboard|background)|treesmall_static|tree_groundplane|grass|grassbigdetail01|bush_nut_02|plant_(?:bush(?:_b)?|hedgebush|treebush)|bushes|lamp_street_high)"),
+    (1, r"wooddeck|lp_path|pathway_spline_(?:gazebo__path|hottub_path)_prefab"),
+    (6, r"carpetround_(?:blue|orange)|computer|fireplace|tvstand_mdl"),
+    (7, r"f_grass_(?:plain|buttercup|daisy)_lod0|spurgegrasssdetail0[12]|chamomileflowersdetail02|blindnessflowersdetail01|lp_(?:path_lining|rocks_[123]_prefab|gardenlight)|tree_trunk_in_yard|terrain_distance(?:_[0-9]+)?|lantern(?:_glass)?"),
+    (7, r"fernsminidetail01|mhep_firepit01(?:_lid)?"),
+    (7, r"house_exterior_lod0"),
+    (4, r"leaf(?:01|02)?(?:_glass)?|jalousie(?:big_[abc](?:_gray)?|double|small)"),
+    (1, r"lp_garagethreshold|airvent (?:artroom|diningroom|kitchen|laundryroom|livingroom|masterbathroom|masterbedroom|spareroom|study|downstairsguestbathroom|upstairsguestbathroom)"),
+    (6, r"ashleysbed_mdl|diningcupboard|cookerhood|cookerstove|washer|trashcan|ac_cooler|acunit|electric_meter|electricmeter_glass|ventcover|lp_garagecabinets|lp_winerack|lp_easel|lp_paintstool|lp_safe_base|lp_safe_door|pouf(?:big|small)|soderhamn_pillows[1-6]|roundstand_lod0|whiteboard(?:stuffed)?|guitarmount|guitaracoustic_lod0|towelhanger0[12]|wallclock_modern_0001|hand_(?:hour|minute|second)|outlet|bulb|bulbs|shade|head[1-6]|spot[1-6]|cestialamp|donutlamp_prefab|horseshoelamp|lampoint"),
+    (6, r"plate[a-f]_lod0|cup[a-f]_lod0|cup|pot|cuttingboard(?:_stand)?|apple_prefab|pear_prefab|banana_prefab|fruitbowl|canned0[1-5]food|cereal0?1box|cereal[12]|coffee01container|container01salt|bottle0[1-3]condiment|cracker01box|pastries01box|peanutbutter|jelly|sack01container|banningsoda01box|soap_lod0|shampoo_lod0|toothbrush_lod0|toothpaste_lod0|towel|pencilcase(?:_filled)?|pencil[a-z]|pen|ruler|notebook[a-c]|notebookstack_(?:small|big)|calculator|keyboard|laptopclosed_lod0|printer|remote"),
 )
 
 
 def classify(name, original):
     if original.EXCLUDE.search(name) or re.search(r"lod[1-9]|shadow|helper|blocker|reflection|collider|trigger|light leak", name, re.I):
         return None
-    cat = original.category(name)
-    if cat:
-        return original.CATEGORIES[cat][0]
     n = re.sub(r" \([0-9]+\)$", "", name.lower())
     n = re.sub(r" [0-9]+$", "", n)
+    cat = original.category(name) or original.category(n)
+    if cat:
+        return original.CATEGORIES[cat][0]
     for code, pattern in EXTRA:
         if re.fullmatch(pattern, n, re.I):
             return code
@@ -130,8 +139,21 @@ def export_scene(data: Path, output: Path, scene_dir: Path, original):
                 if not verts or not all(math.isfinite(x) and abs(x) < 10000 for v in verts for x in v):
                     raise ValueError("Invalid vertices")
                 center = tuple((min(v[i] for v in verts) + max(v[i] for v in verts)) * 0.5 for i in range(3))
+                door_template = False
                 if not (-35 <= center[0] <= 35 and -5 <= center[1] <= 14 and -35 <= center[2] <= 35):
-                    continue
+                    if name != "Door" or not (45 < center[0] < 49 and -30 < center[1] < -25):
+                        continue
+                    parent = transform.m_Father
+                    while parent and parent.m_PathID:
+                        tr = parent.deref().read()
+                        if tr.m_GameObject.deref().read().m_Name == "InteriorDoor_Bedroom":
+                            door_template = True
+                            break
+                        parent = tr.m_Father
+                    if not door_template:
+                        continue
+                    name = "InteriorDoorTemplate"
+                    verts = [tuple(v[i] - center[i] for i in range(3)) for v in verts]
                 remap = {old: new for new, old in enumerate(used)}
                 normals = handler.m_Normals
                 uv = handler.m_UV0
@@ -140,7 +162,7 @@ def export_scene(data: Path, output: Path, scene_dir: Path, original):
                 has_uv = bool(uv) and len(uv) == len(handler.m_Vertices)
                 has_uv2 = bool(uv2) and len(uv2) == len(handler.m_Vertices)
                 light = int(getattr(renderer, "m_LightmapIndex", 65535))
-                if not has_uv2 or not 0 <= light < len(settings.m_Lightmaps):
+                if door_template or not has_uv2 or not 0 <= light < len(settings.m_Lightmaps):
                     light = -1
                 st = getattr(renderer, "m_LightmapTilingOffset", None)
                 mirrored = sum(1 for _, _, s in transforms for x in s if x < 0) % 2 == 1
@@ -149,7 +171,7 @@ def export_scene(data: Path, output: Path, scene_dir: Path, original):
                 for si in range(len(subs)):
                     ptr = material_ptrs[min(si, len(material_ptrs) - 1)] if material_ptrs else None
                     sub_materials.append(materials.material(ptr))
-                pivot = original.position((0, 0, 0), original.chain(transform))
+                pivot = (0, 0, 0) if door_template else original.position((0, 0, 0), original.chain(transform))
                 encoded = name.encode("utf8")
                 f.write(struct.pack("<H", len(encoded)))
                 f.write(encoded)

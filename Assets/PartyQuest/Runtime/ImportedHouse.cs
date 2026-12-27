@@ -10,7 +10,7 @@ namespace PartyQuest
     {
         private const string ResourcePath = "PartyQuestMap/house";
 
-        public static bool TryCreate(Transform parent, out Vector3 spawn, out Quaternion facing)
+        public static bool TryCreate(Transform parent, out Vector3 spawn, out Quaternion facing, bool combineStatic = true)
         {
             spawn = Vector3.zero;
             facing = Quaternion.identity;
@@ -30,6 +30,11 @@ namespace PartyQuest
                 lifetime.appearance = appearance;
                 var staticRoot = new GameObject("Static environment");
                 staticRoot.transform.SetParent(root.transform, false);
+                GameObject frontDoorObject = null;
+                GameObject interiorDoorTemplate = null;
+                Bounds? frontFrame = null, slideFrame = null;
+                Bounds? interiorFrameA = null, interiorFrameB = null;
+                GameObject slideLeft = null, slideRight = null, glassLeft = null, glassRight = null;
                 using (var reader = new BinaryReader(new MemoryStream(asset.bytes), Encoding.UTF8))
                 {
                     if (Encoding.ASCII.GetString(reader.ReadBytes(4)) != "PQM3")
@@ -51,6 +56,7 @@ namespace PartyQuest
                             (name.Equals("FrontDoor_Door", StringComparison.OrdinalIgnoreCase) ||
                              name.Equals("Door", StringComparison.OrdinalIgnoreCase) ||
                              name.StartsWith("LP_Kitchen_", StringComparison.OrdinalIgnoreCase));
+                        bool movable = category == 6 && CanPickUp(name);
                         var vertices = new Vector3[(int)vertexCount];
                         var normals = new Vector3[(int)vertexCount];
                         var uv = new Vector2[(int)vertexCount];
@@ -69,6 +75,9 @@ namespace PartyQuest
                         }
                         var mesh = new Mesh { name = name };
                         lifetime.meshes.Add(mesh);
+                        var objectCenter = bounds.center;
+                        if (movable)
+                            for (int i = 0; i < vertices.Length; i++) vertices[i] -= objectCenter;
                         if (vertices.Length > 65535) mesh.indexFormat = IndexFormat.UInt32;
                         mesh.vertices = vertices;
                         if (hasNormals) mesh.normals = normals;
@@ -90,18 +99,48 @@ namespace PartyQuest
                                 indices[i] = (int)index;
                             }
                             mesh.SetTriangles(indices, s, false);
-                            materials[s] = appearance.Get(material, light);
+                            var center = bounds.center + (door ? pivot : Vector3.zero);
+                            bool exterior = category == 7 || Mathf.Abs(center.x) > 10f || Mathf.Abs(center.z) > 6f;
+                            materials[s] = appearance.Get(material, light, exterior);
                         }
                         if (!hasNormals) mesh.RecalculateNormals();
                         mesh.RecalculateTangents();
                         mesh.RecalculateBounds();
                         var obj = new GameObject(name);
-                        obj.transform.SetParent(door ? root.transform : staticRoot.transform, false);
+                        obj.transform.SetParent(door || movable ? root.transform : staticRoot.transform, false);
                         if (door) obj.transform.localPosition = pivot;
+                        if (movable) obj.transform.localPosition = objectCenter;
+                        if (category == 7 && IsGardenPlant(name))
+                            ClearHouseVegetation(obj.transform, mesh.bounds);
                         obj.AddComponent<MeshFilter>().sharedMesh = mesh;
                         obj.AddComponent<MeshRenderer>().sharedMaterials = materials;
+                        if (name == "InteriorDoorTemplate")
+                        {
+                            interiorDoorTemplate = obj;
+                            obj.SetActive(false);
+                            continue;
+                        }
+                        if (name.Equals("FrontDoor_Door", StringComparison.OrdinalIgnoreCase)) frontDoorObject = obj;
+                        if (name.Equals("FrontDoor_Post", StringComparison.OrdinalIgnoreCase)) frontFrame = mesh.bounds;
+                        if (name.Equals("DoorFrameA", StringComparison.OrdinalIgnoreCase)) interiorFrameA = mesh.bounds;
+                        if (name.Equals("DoorFrameB", StringComparison.OrdinalIgnoreCase)) interiorFrameB = mesh.bounds;
+                        if (name.Equals("Door_slide", StringComparison.OrdinalIgnoreCase)) slideFrame = mesh.bounds;
+                        if (name.Equals("DoorSlide_L", StringComparison.OrdinalIgnoreCase)) slideLeft = obj;
+                        if (name.Equals("DoorSlide_R", StringComparison.OrdinalIgnoreCase)) slideRight = obj;
+                        if (name.Equals("DoorSlide_glass_L", StringComparison.OrdinalIgnoreCase)) glassLeft = obj;
+                        if (name.Equals("DoorSlide_glass_R", StringComparison.OrdinalIgnoreCase)) glassRight = obj;
 
-                        if (category == 6)
+                        if (movable)
+                        {
+                            var collider = obj.AddComponent<BoxCollider>();
+                            collider.center = mesh.bounds.center;
+                            collider.size = Vector3.Max(mesh.bounds.size, Vector3.one * 0.005f);
+                            var body = obj.AddComponent<Rigidbody>();
+                            body.mass = Mathf.Clamp(mesh.bounds.size.magnitude, 0.1f, 2f);
+                            body.isKinematic = true;
+                            obj.AddComponent<Grabbable>();
+                        }
+                        else if (category == 6)
                         {
                             if (FurnitureNeedsCollision(name))
                             {
@@ -123,8 +162,27 @@ namespace PartyQuest
                         }
                     }
                 }
-                try { StaticBatchingUtility.Combine(staticRoot); }
-                catch (Exception e) { Debug.LogWarning("Static batching unavailable: " + e.Message); }
+                if (frontDoorObject != null && frontFrame.HasValue)
+                    CloseFrontDoor(frontDoorObject, frontFrame.Value);
+                var doorTemplate = interiorDoorTemplate != null ? interiorDoorTemplate : frontDoorObject;
+                if (doorTemplate != null)
+                {
+                    if (interiorFrameA.HasValue) CreateInteriorDoor(root.transform, doorTemplate, interiorFrameA.Value);
+                    if (interiorFrameB.HasValue) CreateInteriorDoor(root.transform, doorTemplate, interiorFrameB.Value);
+                }
+                if (slideFrame.HasValue && slideLeft != null && slideRight != null)
+                {
+                    var frame = slideFrame.Value;
+                    ConfigureSlider(root.transform, slideLeft, glassLeft, frame.center.x - frame.size.x * 0.25f,
+                        frame.center.z - 0.03f, Vector3.right * 1.1f);
+                    ConfigureSlider(root.transform, slideRight, glassRight, frame.center.x + frame.size.x * 0.25f,
+                        frame.center.z + 0.03f, Vector3.left * 1.1f);
+                }
+                if (combineStatic)
+                {
+                    try { StaticBatchingUtility.Combine(staticRoot); }
+                    catch (Exception e) { Debug.LogWarning("Static batching unavailable: " + e.Message); }
+                }
                 Resources.UnloadAsset(asset);
                 Physics.SyncTransforms();
                 // Start in the living room shown in the scene preview.
@@ -143,6 +201,89 @@ namespace PartyQuest
             }
         }
 
+        private static void CloseFrontDoor(GameObject door, Bounds frame)
+        {
+            var mesh = door.GetComponent<MeshFilter>().sharedMesh;
+            var pivot = door.transform.localPosition;
+            var size = mesh.bounds.size;
+            bool sourceX = size.x >= size.z;
+            float sourceSign = Mathf.Sign(sourceX ? mesh.bounds.center.x : mesh.bounds.center.z);
+            var current = (sourceX ? Vector3.right : Vector3.forward) * sourceSign;
+            bool alongX = frame.size.x >= frame.size.z;
+            float min = alongX ? frame.min.x : frame.min.z;
+            float max = alongX ? frame.max.x : frame.max.z;
+            float coordinate = alongX ? pivot.x : pivot.z;
+            bool fromMin = Mathf.Abs(coordinate - min) <= Mathf.Abs(coordinate - max);
+            var closedPivot = pivot;
+            if (alongX)
+            {
+                closedPivot.x = fromMin ? min + 0.10f : max - 0.10f;
+                closedPivot.z = frame.center.z;
+            }
+            else
+            {
+                closedPivot.z = fromMin ? min + 0.10f : max - 0.10f;
+                closedPivot.x = frame.center.x;
+            }
+            var desired = (alongX ? Vector3.right : Vector3.forward) * (fromMin ? 1f : -1f);
+            float yaw = Vector3.SignedAngle(current, desired, Vector3.up);
+            closedPivot.y = frame.min.y + 0.01f;
+            float width = max - min - 0.20f;
+            var scale = Vector3.one;
+            if (sourceX) scale.x = width / Mathf.Max(size.x, 0.01f);
+            else scale.z = width / Mathf.Max(size.z, 0.01f);
+            scale.y = (frame.size.y - 0.18f) / Mathf.Max(size.y, 0.01f);
+            door.transform.localScale = scale;
+            door.transform.localPosition = closedPivot;
+            var hinge = door.GetComponent<DoorHinge>() ?? door.AddComponent<DoorHinge>();
+            hinge.SetClosedRotation(yaw);
+            hinge.SetDirection(-1f);
+        }
+
+        private static void ConfigureSlider(Transform parent, GameObject panel, GameObject glass, float centerX, float centerZ, Vector3 opening)
+        {
+            var center = panel.GetComponent<MeshFilter>().sharedMesh.bounds.center;
+            var group = new GameObject("Sliding door");
+            group.transform.SetParent(parent, false);
+            panel.transform.SetParent(group.transform, true);
+            if (glass != null) glass.transform.SetParent(group.transform, true);
+            group.transform.localPosition = new Vector3(centerX - center.x, 0, centerZ - center.z);
+            group.AddComponent<DoorHinge>().SetSlide(opening);
+        }
+
+        private static void CreateInteriorDoor(Transform parent, GameObject template, Bounds frame)
+        {
+            var mesh = template.GetComponent<MeshFilter>().sharedMesh;
+            var size = mesh.bounds.size;
+            bool sourceX = size.x >= size.z;
+            bool targetX = frame.size.x >= frame.size.z;
+            float width = (targetX ? frame.size.x : frame.size.z) - 0.18f;
+            float height = frame.size.y - 0.20f;
+            if (width < 0.5f || height < 1.5f || size.y < 0.01f || Mathf.Min(size.x, size.z) < 0.001f) return;
+            var sourceAxis = sourceX ? Vector3.right : Vector3.forward;
+            var targetAxis = targetX ? Vector3.right : Vector3.forward;
+            var rotation = Quaternion.FromToRotation(sourceAxis, targetAxis);
+            var scale = sourceX
+                ? new Vector3(width / size.x, height / size.y, 0.10f / size.z)
+                : new Vector3(0.10f / size.x, height / size.y, width / size.z);
+            var center = frame.center;
+            center.y = frame.min.y + 0.08f + height * 0.5f;
+            var hingePosition = center - targetAxis * (width * 0.5f);
+            hingePosition.y = frame.min.y + 0.08f;
+            var hinge = new GameObject("Interior door");
+            hinge.transform.SetParent(parent, false);
+            hinge.transform.localPosition = hingePosition;
+            var leaf = new GameObject("Door panel");
+            leaf.transform.SetParent(hinge.transform, false);
+            leaf.transform.localRotation = rotation;
+            leaf.transform.localScale = scale;
+            leaf.transform.localPosition = center - rotation * Vector3.Scale(mesh.bounds.center, scale) - hingePosition;
+            leaf.AddComponent<MeshFilter>().sharedMesh = mesh;
+            leaf.AddComponent<MeshRenderer>().sharedMaterials = template.GetComponent<MeshRenderer>().sharedMaterials;
+            leaf.AddComponent<MeshCollider>().sharedMesh = mesh;
+            hinge.AddComponent<DoorHinge>();
+        }
+
         private static Vector3 ReadVector(BinaryReader reader)
         {
             return new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
@@ -156,6 +297,40 @@ namespace PartyQuest
                 name.Contains("cabinet") || name.Contains("shelf") || name.Contains("fridge") ||
                 name.Contains("counter") || name.Contains("dresser") || name.Contains("sink") ||
                 name.Contains("armchair") || name.Contains("kitchen") || name.Contains("bathtub") || name.Contains("toilet");
+        }
+
+        private static bool IsGardenPlant(string name)
+        {
+            name = name.ToLowerInvariant();
+            return name.StartsWith("bush_") || name.StartsWith("plant_") ||
+                name.StartsWith("f_grass_") || name.StartsWith("spurgegrass") ||
+                name.StartsWith("fernsmini") || name.StartsWith("chamomileflowers") ||
+                name.StartsWith("blindnessflowers");
+        }
+
+        private static void ClearHouseVegetation(Transform plant, Bounds bounds)
+        {
+            if (bounds.size.y > 4f || bounds.size.x > 8f || bounds.size.z > 8f ||
+                bounds.max.y < 0.45f || bounds.min.y > 3f) return;
+            const float left = -9.0f, right = 9.0f, back = -5.8f, front = 5.3f;
+            if (bounds.max.x <= left || bounds.min.x >= right ||
+                bounds.max.z <= back || bounds.min.z >= front) return;
+            float[] distance = { bounds.max.x - left, right - bounds.min.x,
+                                 bounds.max.z - back, front - bounds.min.z };
+            int side = 0;
+            for (int i = 1; i < distance.Length; i++) if (distance[i] < distance[side]) side = i;
+            if (distance[side] > 2.5f) return;
+            Vector3[] directions = { Vector3.left, Vector3.right, Vector3.back, Vector3.forward };
+            plant.localPosition += directions[side] * (distance[side] + 0.12f);
+        }
+
+        private static bool CanPickUp(string name)
+        {
+            name = name.ToLowerInvariant();
+            return name.StartsWith("cup") || name.StartsWith("plate") || name.StartsWith("apple_prefab") ||
+                name.StartsWith("pear_prefab") || name.StartsWith("banana_prefab") || name.StartsWith("canned0") ||
+                name.StartsWith("cereal") || name.StartsWith("coffee01container") || name.StartsWith("pencil") ||
+                name == "pen" || name == "pot";
         }
 
         private static Vector3 FindSpawn(Vector3 preferred)

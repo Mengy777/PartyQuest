@@ -45,8 +45,8 @@ namespace PartyQuest.Editor
             PlayerSettings.colorSpace = ColorSpace.Linear;
             PlayerSettings.companyName = "PartyQuest";
             PlayerSettings.productName = "PartyQuest";
-            PlayerSettings.bundleVersion = "1.1";
-            PlayerSettings.Android.bundleVersionCode = 2;
+            PlayerSettings.bundleVersion = "1.2";
+            PlayerSettings.Android.bundleVersionCode = 3;
             PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "org.partyquest.vr");
             PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
@@ -155,6 +155,7 @@ namespace PartyQuest.Editor
 
         public static void ExportQuestProject()
         {
+            VariantChecks.Run();
             Configure();
             if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.Android)
                 throw new InvalidOperationException("Launch Unity with -buildTarget Android.");
@@ -162,7 +163,7 @@ namespace PartyQuest.Editor
             try
             {
                 EditorUserBuildSettings.exportAsGoogleAndroidProject = true;
-                string output = Path.GetFullPath(".cache/android-export-1.1");
+                string output = Path.GetFullPath(".cache/android-export-" + PlayerSettings.bundleVersion);
                 var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
                 {
                     scenes = new[] { ScenePath },

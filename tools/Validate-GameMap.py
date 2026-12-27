@@ -16,6 +16,7 @@ def validate(path):
     meta = json.loads((scene / "materials.json").read_text(encoding="utf8"))
     materials, lights = meta["materials"], meta["lightmaps"]
     counts = Counter()
+    names = Counter()
     referenced = set()
     with path.open("rb") as stream:
         def read(n):
@@ -36,6 +37,7 @@ def validate(path):
         for _ in range(count):
             length, = unpack("H")
             name = read(length).decode("utf8")
+            names[name.casefold()] += 1
             category, normals, x, y, z, light, vertices, subs = unpack("BB3fhIH")
             if category >= len(NAMES) or normals > 1 or not -1 <= light < len(lights):
                 raise ValueError("Invalid header: " + name)
@@ -49,12 +51,19 @@ def validate(path):
                 if material >= len(materials) or not 0 < indices <= 15000000 or indices % 3:
                     raise ValueError("Invalid submesh: " + name)
                 referenced.add(material)
+                if name.lower().startswith("f_grass_") and not materials[material].get("base"):
+                    raise ValueError("Missing grass texture: " + name)
                 for index, in struct.iter_unpack("<I", read(indices * 4)):
                     if index >= vertices:
                         raise ValueError("Invalid index: " + name)
             counts[NAMES[category]] += 1
         if stream.read(1) or not all(counts[k] for k in ("walls", "floors", "stairs")):
             raise ValueError("Incomplete scene or trailing data")
+    required = ("frontdoor_door", "doorframea", "doorframeb", "interiordoortemplate",
+                "house_exterior_lod0", "wooddeck", "lp_path", "f_grass_plain_lod0")
+    missing = [name for name in required if not any(n.startswith(name) for n in names)]
+    if missing:
+        raise ValueError("Missing house or yard objects: " + ", ".join(missing))
     prefix = "PartyQuestMap/SceneV3/"
     for i in referenced:
         for key in ("base", "normal", "mask", "emissionMap"):
@@ -68,7 +77,8 @@ def validate(path):
             if resource and (not resource.startswith(prefix) or not
                              (scene / (resource[len(prefix):] + ext)).is_file()):
                 raise ValueError("Missing lightmap: " + resource)
-    return {"objects": dict(counts), "materials": len(referenced),
+    return {"objects": dict(counts), "keyObjects": {n: sum(v for k, v in names.items() if k.startswith(n)) for n in required},
+            "materials": len(referenced),
             "bakedLightmaps": sum(bool(x["color"]) for x in lights)}
 
 

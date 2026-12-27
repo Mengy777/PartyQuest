@@ -96,8 +96,8 @@ class SceneMaterials:
             "emission": color(cols.get("_EmissiveColor"), [0, 0, 0, 1])
         }
         for kind, names, prefix in (
-            ("base", ("_BaseColorMap", "_MainTex", "_BaseMap"), "b"),
-            ("normal", ("_NormalMap", "_BumpMap"), "n"),
+            ("base", ("_BaseColorMap", "_MainTex", "_BaseMap", "_Albedo_RGB_Alpha_A"), "b"),
+            ("normal", ("_NormalMap", "_BumpMap", "_Normal"), "n"),
             ("mask", ("_MaskMap",), "m")
         ):
             env = next((tex[n] for n in names if n in tex and tex[n].m_Texture

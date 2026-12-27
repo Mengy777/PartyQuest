@@ -80,11 +80,11 @@ namespace PartyQuest
             return texture;
         }
 
-        public Material Get(int index, int light)
+        public Material Get(int index, int light, bool nightExterior)
         {
             if (index < 0 || index >= data.materials.Length || light < -1 || light >= data.lightmaps.Length)
                 throw new InvalidOperationException("Invalid scene material reference.");
-            long key = ((long)index << 32) | (uint)(light + 1);
+            long key = ((long)index << 32) | ((uint)(light + 1) << 1) | (nightExterior ? 1u : 0u);
             if (materials.TryGetValue(key, out var existing)) return existing;
             var source = data.materials[index];
             var material = SurfaceMaterials.Create(Color.white);
@@ -110,6 +110,7 @@ namespace PartyQuest
             material.SetFloat("_Smoothness", source.smoothness);
             material.SetFloat("_Cutoff", source.cutoff);
             material.SetFloat("_HasBakedLight", light >= 0 ? 1 : 0);
+            material.SetFloat("_NightOutside", nightExterior ? 1 : 0);
             if (light >= 0)
             {
                 material.SetTexture("_BakedLight", Light(light));

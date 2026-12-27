@@ -23,6 +23,7 @@ Shader "PartyQuest/Surface"
         _HasMask ("Has mask", Float) = 0
         _HasBakedLight ("Has baked light", Float) = 0
         _HasDirection ("Has direction", Float) = 0
+        _NightOutside ("Night exterior", Float) = 0
         _FloorPattern ("Floor pattern", Float) = 0
         [HideInInspector] _SrcBlend ("Source blend", Float) = 1
         [HideInInspector] _DstBlend ("Destination blend", Float) = 0
@@ -46,7 +47,13 @@ Shader "PartyQuest/Surface"
             sampler2D _BaseMap, _NormalMap, _MaskMap, _EmissionMap, _BakedLight, _BakedDirection;
             float4 _Color, _BaseST, _NormalST, _MaskST, _EmissionST, _EmissionColor;
             float _NormalScale, _Metallic, _Smoothness, _Cutoff;
-            float _HasNormal, _HasMask, _HasBakedLight, _HasDirection, _FloorPattern, _HasEmissionMap;
+            float _HasNormal, _HasMask, _HasBakedLight, _HasDirection, _FloorPattern, _HasEmissionMap, _NightOutside;
+
+            float3 filmic(float3 x)
+            {
+                x = max(x, 0);
+                return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14));
+            }
 
             struct appdata
             {
@@ -119,6 +126,9 @@ Shader "PartyQuest/Surface"
                     float d = abs(dot(n, normalize(float3(-0.3, 0.85, -0.4))));
                     lighting = float3(0.48, 0.51, 0.56) + d * float3(0.35, 0.32, 0.27);
                 }
+                lighting = max(lighting, float3(0.06, 0.065, 0.075));
+                float luminance = dot(lighting, float3(0.2126, 0.7152, 0.0722));
+                lighting = lerp(luminance.xxx, lighting, 0.78);
                 float pattern = 1;
                 if (_FloorPattern > 0.5)
                 {
@@ -138,7 +148,9 @@ Shader "PartyQuest/Surface"
                 if (_HasEmissionMap > 0.5)
                     emission *= tex2D(_EmissionMap, uvTransform(i.uv.xy, _EmissionST)).rgb;
                 emission = 1 - exp(-max(emission, 0) * 0.01);
-                return float4(diffuse + emission, baseColor.a);
+                float3 nightTint = lerp(float3(1, 1, 1), float3(0.68, 0.78, 1.0), _NightOutside);
+                float3 lit = diffuse * lerp(0.85, 0.20, _NightOutside) * nightTint + emission;
+                return float4(filmic(lit), baseColor.a);
             }
             ENDCG
         }

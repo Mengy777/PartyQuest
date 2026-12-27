@@ -17,6 +17,8 @@ namespace PartyQuest
         private InputAction move;
         private InputAction turn;
         private InputAction teleport;
+        private InputAction mapMenuAction;
+        private readonly MapSelectionMenu mapMenu = new MapSelectionMenu();
         private readonly List<InputAction> actions = new List<InputAction>();
         private readonly List<XRInputSubsystem> subsystems = new List<XRInputSubsystem>();
         private float verticalSpeed;
@@ -25,6 +27,7 @@ namespace PartyQuest
         private bool snapReady = true;
         private Vector3 spawnPosition;
         private Quaternion spawnRotation;
+        private Grabbable desktopHeld;
 
         private void Awake()
         {
@@ -42,8 +45,7 @@ namespace PartyQuest
             var camera = head.gameObject.AddComponent<Camera>();
             camera.nearClipPlane = 0.06f;
             camera.farClipPlane = 70f;
-            camera.clearFlags = CameraClearFlags.SolidColor;
-            camera.backgroundColor = new Color(0.43f, 0.56f, 0.65f);
+            camera.clearFlags = CameraClearFlags.Skybox;
             head.gameObject.AddComponent<AudioListener>();
 
             headPosition = Action("Head position", "<XRHMD>/centerEyePosition");
@@ -51,6 +53,7 @@ namespace PartyQuest
             move = Action("Move", "<XRController>{LeftHand}/primary2DAxis");
             turn = Action("Turn", "<XRController>{RightHand}/primary2DAxis");
             teleport = Action("Teleport", "<XRController>{RightHand}/primaryButton", InputActionType.Button);
+            mapMenuAction = Action("Map selection", "<XRController>{LeftHand}/secondaryButton", InputActionType.Button);
             left = new Hand(this, "LeftHand");
             right = new Hand(this, "RightHand");
             foreach (var action in actions) action.Enable();
@@ -102,6 +105,13 @@ namespace PartyQuest
             {
                 if (subsystems.Count == 0 || originHeight > 0) SetTrackingOrigin();
                 UpdateTrackedPoses();
+                if (mapMenuAction.WasPressedThisFrame()) ToggleMapMenu();
+                if (mapMenu.IsOpen)
+                {
+                    left.Tick(mapMenu);
+                    right.Tick(mapMenu);
+                    return;
+                }
                 var stick = move.ReadValue<Vector2>();
                 MovePlayer(stick, head.forward);
                 float yaw = turn.ReadValue<Vector2>().x;
@@ -111,8 +121,8 @@ namespace PartyQuest
                     transform.RotateAround(head.position, Vector3.up, Mathf.Sign(yaw) * 30f);
                     snapReady = false;
                 }
-                left.Tick();
-                right.Tick();
+                left.Tick(mapMenu);
+                right.Tick(mapMenu);
                 if (teleport.WasPressedThisFrame() && Physics.Raycast(right.Pose.position, right.Pose.forward, out var hit, 12f, ~4, QueryTriggerInteraction.Ignore)
                     && hit.collider.GetComponent<FloorSurface>() != null)
                     TeleportTo(hit.point);
@@ -123,6 +133,15 @@ namespace PartyQuest
                 var mouse = Mouse.current;
                 if (keyboard == null || mouse == null) return;
                 head.localPosition = new Vector3(0, 1.65f, 0);
+                if (keyboard.tabKey.wasPressedThisFrame)
+                {
+                    ToggleMapMenu();
+                    if (mapMenu.IsOpen)
+                    {
+                        Cursor.lockState = CursorLockMode.Locked;
+                        Cursor.visible = false;
+                    }
+                }
                 if (mouse.rightButton.wasPressedThisFrame)
                 {
                     Cursor.lockState = CursorLockMode.Locked;
@@ -130,6 +149,7 @@ namespace PartyQuest
                 }
                 if (keyboard.escapeKey.wasPressedThisFrame)
                 {
+                    mapMenu.Close();
                     Cursor.lockState = CursorLockMode.None;
                     Cursor.visible = true;
                 }
@@ -140,13 +160,39 @@ namespace PartyQuest
                     desktopPitch = Mathf.Clamp(desktopPitch - delta.y * 0.08f, -80, 80);
                     head.localRotation = Quaternion.Euler(desktopPitch, 0, 0);
                 }
+                if (mapMenu.IsOpen)
+                {
+                    if (mouse.leftButton.wasPressedThisFrame || keyboard.eKey.wasPressedThisFrame)
+                        mapMenu.SelectAt(head.position, head.forward);
+                    return;
+                }
                 var input = new Vector2(
                     (keyboard.dKey.isPressed ? 1 : 0) - (keyboard.aKey.isPressed ? 1 : 0),
                     (keyboard.wKey.isPressed ? 1 : 0) - (keyboard.sKey.isPressed ? 1 : 0));
                 MovePlayer(input, head.forward);
                 if (keyboard.eKey.wasPressedThisFrame)
                     TryDoor(head.position, head.forward);
+                if (keyboard.fKey.wasPressedThisFrame)
+                {
+                    if (desktopHeld != null)
+                    {
+                        desktopHeld.Release(Vector3.zero);
+                        desktopHeld = null;
+                    }
+                    else if (Physics.Raycast(head.position, head.forward, out var pickup, 3f, ~4, QueryTriggerInteraction.Ignore))
+                    {
+                        var item = pickup.collider.GetComponentInParent<Grabbable>();
+                        if (item != null && item.TryHold()) desktopHeld = item;
+                    }
+                }
+                if (desktopHeld != null) desktopHeld.Follow(head, 0.65f);
             }
+        }
+
+        private void ToggleMapMenu()
+        {
+            if (mapMenu.IsOpen) mapMenu.Close();
+            else mapMenu.Show(head, FindFirstObjectByType<HouseWorld>());
         }
 
         private void MovePlayer(Vector2 input, Vector3 forward)
@@ -178,13 +224,16 @@ namespace PartyQuest
         private void OnGUI()
         {
             if (Application.isMobilePlatform || InXR) return;
-            GUI.Box(new Rect(12, 12, 390, 65), "PartyQuest | Desktop preview");
-            GUI.Label(new Rect(24, 38, 365, 25), "WASD move   Right mouse look   E door   Esc cursor");
+            GUI.Box(new Rect(12, 12, 560, 65), "PartyQuest | Desktop preview");
+            GUI.Label(new Rect(24, 38, 540, 25), "WASD move   RMB look   E door   F grab/drop   Tab maps   Esc cursor");
+            GUI.Label(new Rect(Screen.width / 2f - 4, Screen.height / 2f - 10, 16, 20), "+");
         }
 
         private void OnDestroy()
         {
             Application.onBeforeRender -= UpdateTrackedPoses;
+            mapMenu.Close();
+            if (desktopHeld != null) desktopHeld.Release(Vector3.zero);
             left?.Dispose();
             right?.Dispose();
             foreach (var action in actions) action.Dispose();
@@ -248,9 +297,17 @@ namespace PartyQuest
                 if (Quaternion.Dot(q, q) > 0.1f) Pose.localRotation = q;
             }
 
-            public void Tick()
+            public void Tick(MapSelectionMenu menu)
             {
                 UpdatePointer();
+                bool pressing = trigger.ReadValue<float>() > 0.7f;
+                if (menu.IsOpen)
+                {
+                    if (held != null) { held.Release(Vector3.zero); held = null; }
+                    if (pressing && !triggerDown) menu.SelectAt(Pose.position, Pose.forward);
+                    triggerDown = pressing;
+                    return;
+                }
                 float dt = Mathf.Max(Time.deltaTime, 0.001f);
                 velocity = Vector3.Lerp(velocity, (Pose.position - previous) / dt, 0.35f);
                 previous = Pose.position;
@@ -274,7 +331,6 @@ namespace PartyQuest
                     if (gripping) held.Follow(Pose);
                     else { held.Release(velocity); held = null; }
                 }
-                bool pressing = trigger.ReadValue<float>() > 0.7f;
                 if (pressing && !triggerDown) TryDoor(Pose.position, Pose.forward);
                 triggerDown = pressing;
             }

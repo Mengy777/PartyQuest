@@ -1,11 +1,27 @@
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
 
 namespace PartyQuest
 {
     public sealed class HouseWorld : MonoBehaviour
     {
-        public const string BuildId = "1.1 Textured house";
+        public const string BuildId = "1.2 Night house";
+
+        public MapVariant ActiveVariant { get; private set; } = MapVariant.Base;
+        public bool WinterAvailable { get; private set; }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        private static void RegisterSceneReload()
+        {
+            SceneManager.sceneLoaded -= OnSceneLoaded;
+            SceneManager.sceneLoaded += OnSceneLoaded;
+        }
+
+        private static void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+        {
+            if (mode == LoadSceneMode.Single) StartPrototype();
+        }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void StartPrototype()
@@ -19,6 +35,8 @@ namespace PartyQuest
             RenderSettings.ambientMode = AmbientMode.Flat;
             RenderSettings.ambientLight = new Color(0.58f, 0.64f, 0.72f);
             RenderSettings.fog = false;
+            var sky = Resources.Load<Shader>("PartyQuestNightSky");
+            if (sky != null) RenderSettings.skybox = new Material(sky);
 
             bool loaded = ImportedHouse.TryCreate(transform, out var spawn, out var facing);
             if (!loaded)
@@ -30,7 +48,19 @@ namespace PartyQuest
                 floor.name = "Error screen floor";
                 floor.transform.position = new Vector3(0, -0.12f, 0);
                 floor.transform.localScale = new Vector3(8, 0.24f, 8);
-                AddText(transform, "PartyQuest 1.1\nMap could not be loaded", new Vector3(0, 1.6f, 2.5f), 0.10f);
+                AddText(transform, "PartyQuest 1.2\nMap could not be loaded", new Vector3(0, 1.6f, 2.5f), 0.10f);
+            }
+
+            var winter = WinterContent.Load();
+            WinterAvailable = loaded && winter != null && winter.IsAvailable;
+            if (WinterAvailable && MapVariantSettings.Read() == MapVariant.Winter)
+            {
+                var environment = transform.Find("House Party environment");
+                if (environment != null)
+                {
+                    winter.Apply(environment);
+                    ActiveVariant = MapVariant.Winter;
+                }
             }
 
             var player = new GameObject("XR Player");
@@ -42,11 +72,19 @@ namespace PartyQuest
                 var head = player.transform.Find("Head");
                 if (head != null)
                 {
-                    var notice = AddText(head, "PartyQuest " + BuildId, new Vector3(0, -0.42f, 1.5f), 0.015f);
+                    var notice = AddText(head, "PartyQuest " + BuildId + " | Y: maps", new Vector3(0, -0.42f, 1.5f), 0.015f);
                     Destroy(notice, 8f);
                 }
                 Debug.Log("PartyQuest " + BuildId + ": textured scene ready.");
             }
+        }
+
+        public void SelectVariant(MapVariant variant)
+        {
+            if (variant != MapVariant.Base && (variant != MapVariant.Winter || !WinterAvailable)) return;
+            if (variant == ActiveVariant) return;
+            MapVariantSettings.Save(variant);
+            SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex, LoadSceneMode.Single);
         }
 
         private static GameObject AddText(Transform parent, string text, Vector3 position, float size)
@@ -72,12 +110,33 @@ namespace PartyQuest
         private bool open;
         private float angle;
         private float direction = 1f;
+        private float closedRotation;
+        private bool sliding;
+        private Vector3 closedPosition, slideOffset;
+        private float slideAmount;
         public void SetDirection(float value) { direction = Mathf.Sign(value); }
+        public void SetClosedRotation(float value)
+        {
+            closedRotation = value;
+            transform.localRotation = Quaternion.Euler(0, value, 0);
+        }
+        public void SetSlide(Vector3 offset)
+        {
+            sliding = true;
+            closedPosition = transform.localPosition;
+            slideOffset = offset;
+        }
         public void Toggle() { open = !open; }
         private void Update()
         {
+            if (sliding)
+            {
+                slideAmount = Mathf.MoveTowards(slideAmount, open ? 1f : 0f, Time.deltaTime * 1.5f);
+                transform.localPosition = closedPosition + slideOffset * slideAmount;
+                return;
+            }
             angle = Mathf.MoveTowards(angle, open ? 95f * direction : 0f, 120f * Time.deltaTime);
-            transform.localRotation = Quaternion.Euler(0, angle, 0);
+            transform.localRotation = Quaternion.Euler(0, closedRotation + angle, 0);
         }
     }
 
@@ -86,22 +145,30 @@ namespace PartyQuest
         private Rigidbody body;
         private int originalLayer;
         private bool held;
+        private bool hasGripRotation;
+        private Quaternion gripRotation;
         private void Awake() { body = GetComponent<Rigidbody>(); originalLayer = gameObject.layer; }
 
         public bool TryHold()
         {
             if (held) return false;
             held = true;
+            hasGripRotation = false;
             body.isKinematic = true;
             gameObject.layer = 2;
             return true;
         }
 
-        public void Follow(Transform hand)
+        public void Follow(Transform hand, float distance = 0.14f)
         {
             if (!held) return;
-            body.position = hand.position + hand.forward * 0.14f;
-            body.rotation = hand.rotation;
+            if (!hasGripRotation)
+            {
+                gripRotation = Quaternion.Inverse(hand.rotation) * body.rotation;
+                hasGripRotation = true;
+            }
+            body.position = hand.position + hand.forward * distance;
+            body.rotation = hand.rotation * gripRotation;
         }
 
         public void Release(Vector3 velocity)
