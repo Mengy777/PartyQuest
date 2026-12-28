@@ -19,9 +19,37 @@ namespace PartyQuest.Editor
 
         public static void RunRuntimeChecks()
         {
+            CheckBakedSurfaceDetails();
             InteractionChecks.Run();
             CheckWalkability();
             VariantChecks.Run();
+        }
+
+        private static void CheckBakedSurfaceDetails()
+        {
+            foreach (string name in SceneReflections.Names)
+            {
+                var cube = Resources.Load<Cubemap>("PartyQuestMap/Reflections/" + name);
+                if (cube == null || cube.width != 128 || cube.mipmapCount < 5)
+                    throw new InvalidOperationException("Missing or invalid scene reflection: " + name);
+                if (cube.isReadable)
+                {
+                    var first = cube.GetPixels(CubemapFace.PositiveX, 3);
+                    var second = cube.GetPixels(CubemapFace.NegativeZ, 3);
+                    float difference = 0;
+                    for (int i = 0; i < first.Length; i++)
+                        difference += (first[i] - second[i]).maxColorComponent * (first[i] - second[i]).maxColorComponent;
+                    if (difference / first.Length < 0.00001f)
+                        throw new InvalidOperationException("Scene reflection has empty faces: " + name);
+                }
+            }
+            foreach (string name in new[] { "Lower", "Upper" })
+            {
+                var map = Resources.Load<Texture2D>("PartyQuestMap/FloorContact" + name);
+                if (map == null || map.width != 1024 || map.height != 768)
+                    throw new InvalidOperationException("Missing floor contact shading: " + name);
+            }
+            Debug.Log("PartyQuest baked surface detail checks passed.");
         }
 
         public static void CheckGazebo()
@@ -39,6 +67,42 @@ namespace PartyQuest.Editor
             finally { UnityEngine.Object.DestroyImmediate(root); }
         }
 
+        public static void DiagnoseBedroom()
+        {
+            var root = new GameObject("Bedroom diagnostics");
+            var cameraObject = new GameObject("Diagnostic camera");
+            var camera = cameraObject.AddComponent<Camera>();
+            var target = new RenderTexture(1280, 800, 24);
+            var pixels = new Texture2D(1280, 800, TextureFormat.RGB24, false);
+            var previousSky = RenderSettings.skybox;
+            var sky = new Material(Resources.Load<Shader>("PartyQuestNightSky"));
+            try
+            {
+                RenderSettings.skybox = sky;
+                if (!ImportedHouse.TryCreate(root.transform, out _, out _, false))
+                    throw new InvalidOperationException("Could not load the map.");
+                camera.clearFlags = CameraClearFlags.Skybox;
+                camera.nearClipPlane = 0.06f;
+                camera.farClipPlane = 70f;
+                camera.fieldOfView = 70f;
+                camera.targetTexture = target;
+                string directory = Path.GetFullPath(".cache/previews/diagnostics");
+                Directory.CreateDirectory(directory);
+                Capture(camera, target, pixels, directory, "bedroom-original", new Vector3(-6.4f, 5.1f, 3.6f), new Vector3(-7.5f, 4.8f, 1.8f));
+                DiagnoseBedroomSurface(camera, target, pixels);
+            }
+            finally
+            {
+                camera.targetTexture = null;
+                RenderSettings.skybox = previousSky;
+                UnityEngine.Object.DestroyImmediate(target);
+                UnityEngine.Object.DestroyImmediate(pixels);
+                UnityEngine.Object.DestroyImmediate(cameraObject);
+                UnityEngine.Object.DestroyImmediate(root);
+                UnityEngine.Object.DestroyImmediate(sky);
+            }
+        }
+
         [MenuItem("PartyQuest/Check kitchen walkability")]
         public static void CheckWalkability()
         {
@@ -52,6 +116,9 @@ namespace PartyQuest.Editor
                 Physics.SyncTransforms();
                 CheckShellEnvelope(root.transform);
                 CheckKitchenParts(root.transform);
+                CheckBedsideTables(root.transform);
+                CheckUpperFloorFurniture(root.transform);
+                CheckHotTub(root.transform);
                 // Walk through the kitchen entrance and into the room at player height.
                 var route = new[] {
                     new Vector3(6.2f, 0.2f, -1.45f),
@@ -86,6 +153,9 @@ namespace PartyQuest.Editor
                     new Vector3(9.3f, 0.02f, -15.4f),
                     new Vector3(11.5f, 0.30f, -15.4f)
                 }, 0.30f);
+                SimulateWalk("hot tub entry", new[] {
+                    new Vector3(1.8f, 0.02f, -13.7f), new Vector3(1.8f, 1.18f, -15.38f)
+                }, 1.18f);
                 Debug.Log("PartyQuest kitchen walkability passed.");
             }
             finally
@@ -93,6 +163,64 @@ namespace PartyQuest.Editor
                 UnityEngine.Object.DestroyImmediate(root);
                 QualitySettings.globalTextureMipmapLimit = previousMipmapLimit;
             }
+        }
+
+        private static void CheckBedsideTables(Transform root)
+        {
+            var environment = root.Find("House Party environment/Static environment");
+            foreach (var table in new[] {
+                ("BedsideTable_Left", new Vector3(-7.68f, 4.5f, 0.63f), 4.067f),
+                ("BedsideTable_Right", new Vector3(-7.68f, 4.5f, 3.25f), 4.013f)
+            })
+            {
+                var collider = environment != null ? environment.Find(table.Item1)?.GetComponent<MeshCollider>() : null;
+                if (collider == null || !collider.Raycast(new Ray(table.Item2, Vector3.down), out var hit, 1f) ||
+                    Mathf.Abs(hit.point.y - table.Item3) > 0.08f ||
+                    Mathf.Abs(collider.bounds.min.y - 3.473f) > 0.04f)
+                    throw new InvalidOperationException("Bedside table does not support its lamp: " + table.Item1);
+            }
+            Debug.Log("PartyQuest bedside table support checks passed.");
+        }
+
+        private static void CheckUpperFloorFurniture(Transform root)
+        {
+            var environment = root.Find("House Party environment/Static environment");
+            if (environment == null) throw new InvalidOperationException("Missing map.");
+            var expected = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+                "PlantA_LOD0", "Desk", "AshleysBed_mdl", "Washer", "BedsideTable_Left", "BedsideTable_Right"
+            };
+            bool bedsideBulbAligned = false;
+            foreach (var renderer in environment.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (renderer.name.Equals("AshleysBed_mdl", StringComparison.OrdinalIgnoreCase) &&
+                    renderer.bounds.min.x < 4.38f)
+                    throw new InvalidOperationException("Bedroom furniture crosses the bathroom wall.");
+                if (Mathf.Abs(renderer.bounds.min.y - 3.473f) < 0.04f)
+                    expected.Remove(renderer.name);
+                if (renderer.name.Equals("Bulb", StringComparison.OrdinalIgnoreCase) &&
+                    Vector3.Distance(renderer.bounds.center, new Vector3(4.71f, 4.61f, 3.15f)) < 0.08f)
+                    bedsideBulbAligned = true;
+            }
+            if (expected.Count != 0)
+                throw new InvalidOperationException("Upper-floor furniture is not aligned: " + string.Join(", ", expected));
+            if (!bedsideBulbAligned)
+                throw new InvalidOperationException("Bedroom lamp bulb is outside its shade.");
+            Debug.Log("PartyQuest upper-floor furniture alignment passed.");
+        }
+
+        private static void CheckHotTub(Transform root)
+        {
+            var environment = root.Find("House Party environment/Static environment");
+            var shell = environment != null ? environment.Find("mHEP_HotTub") : null;
+            var water = environment != null ? environment.Find("mHEP_HotTub_Water") : null;
+            if (shell == null || shell.GetComponent<MeshCollider>() == null || water == null)
+                throw new InvalidOperationException("Hot tub shell or water is missing.");
+            var renderer = water.GetComponent<Renderer>();
+            if (renderer == null || renderer.sharedMaterial.shader.name != "PartyQuest/Water" ||
+                Mathf.Abs(renderer.bounds.center.y - 1.04f) > 0.04f ||
+                Vector3.Distance(renderer.bounds.center, new Vector3(1.8f, 1.04f, -16.93f)) > 0.25f)
+                throw new InvalidOperationException("Hot tub water is misplaced.");
+            Debug.Log("PartyQuest hot tub placement checks passed.");
         }
 
         private static void CheckShellEnvelope(Transform root)
@@ -372,8 +500,23 @@ namespace PartyQuest.Editor
                 Capture(camera, target, pixels, directory, "kitchen-wide", new Vector3(1.5f, 1.65f, 0.2f), new Vector3(1.5f, 1.55f, -4.5f));
                 Capture(camera, target, pixels, directory, "upstairs", new Vector3(5.7f, 5.1f, -1.7f), new Vector3(7.7f, 4.9f, -3.2f));
                 Capture(camera, target, pixels, directory, "bedroom", new Vector3(-6.4f, 5.1f, 3.6f), new Vector3(-7.5f, 4.8f, 1.8f));
+                if (Environment.GetEnvironmentVariable("PARTYQUEST_SURFACE_DIAGNOSTICS") == "1")
+                    DiagnoseBedroomSurface(camera, target, pixels);
+                Capture(camera, target, pixels, directory, "bedside", new Vector3(-6.5f, 4.5f, 0.1f), new Vector3(-7.7f, 3.9f, 0.63f));
                 Capture(camera, target, pixels, directory, "garage", new Vector3(-4.5f, 1.7f, 1.8f), new Vector3(-7.5f, 1.5f, 1.8f));
                 Capture(camera, target, pixels, directory, "backyard", new Vector3(1.5f, 1.7f, -5.8f), new Vector3(3, 1.4f, -12));
+                Capture(camera, target, pixels, directory, "hot-tub", new Vector3(1.8f, 1.7f, -12.8f), new Vector3(1.8f, 1f, -17f));
+                if (Environment.GetEnvironmentVariable("PARTYQUEST_PLACEMENT_PREVIEWS") == "1")
+                {
+                    Capture(camera, target, pixels, directory, "placement-kitchen", new Vector3(4.8f, 1.85f, -1.3f), new Vector3(1.3f, 1.65f, -4.8f));
+                    Capture(camera, target, pixels, directory, "placement-upstairs", new Vector3(2.5f, 5.1f, 2.5f), new Vector3(4.7f, 4.4f, 3f));
+                    Capture(camera, target, pixels, directory, "placement-wine-rack", new Vector3(-2.1f, 1.5f, -2.5f), new Vector3(-1.1f, 0.5f, -4.3f));
+                    Capture(camera, target, pixels, directory, "placement-wall-art", new Vector3(-3f, 1.9f, -0.1f), new Vector3(-3f, 1.9f, -1.84f));
+                    Capture(camera, target, pixels, directory, "placement-upstairs-art", new Vector3(3.7f, 4.9f, -0.2f), new Vector3(3.7f, 4.9f, -1.43f));
+                    Capture(camera, target, pixels, directory, "placement-bed", new Vector3(2.8f, 5.1f, 4.5f), new Vector3(4.9f, 4.3f, 2.8f));
+                    Capture(camera, target, pixels, directory, "placement-bed-room", new Vector3(6.7f, 5.1f, 2.8f), new Vector3(5.3f, 4.3f, 2.8f));
+                    Capture(camera, target, pixels, directory, "placement-desk", new Vector3(6.2f, 5.1f, -1.3f), new Vector3(7.67f, 4.1f, -2.94f));
+                }
                 Capture(camera, target, pixels, directory, "garden", new Vector3(7, 1.7f, -7.5f), new Vector3(6, 1, -13));
                 Capture(camera, target, pixels, directory, "gazebo", new Vector3(9.5f, 1.8f, -12f), new Vector3(12.5f, 1.5f, -15.3f));
                 Capture(camera, target, pixels, directory, "front", new Vector3(0.8f, 1.7f, 7.3f), new Vector3(1, 1.5f, 4.7f));
@@ -395,6 +538,46 @@ namespace PartyQuest.Editor
                 UnityEngine.Object.DestroyImmediate(cameraObject);
                 UnityEngine.Object.DestroyImmediate(root);
             }
+        }
+
+        private static void DiagnoseBedroomSurface(Camera camera, RenderTexture target, Texture2D pixels)
+        {
+            var ray = camera.ViewportPointToRay(new Vector3(940f / 1280f, 1 - 200f / 800f));
+            var hits = Physics.RaycastAll(ray, 20f, ~0, QueryTriggerInteraction.Ignore);
+            Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+            Renderer renderer = null;
+            foreach (var hit in hits)
+            {
+                var candidate = hit.collider.GetComponent<Renderer>();
+                if (candidate == null) continue;
+                renderer = candidate;
+                Debug.Log("PartyQuest bedroom surface: " + candidate.name + " at " + hit.point + " UV2 " + hit.lightmapCoord);
+                break;
+            }
+            if (renderer == null) return;
+            string directory = Path.GetFullPath(".cache/previews/diagnostics");
+            Directory.CreateDirectory(directory);
+            var saved = new MaterialPropertyBlock();
+            renderer.GetPropertyBlock(saved);
+            var properties = new MaterialPropertyBlock();
+            renderer.GetPropertyBlock(properties);
+            var eye = new Vector3(-6.4f, 5.1f, 3.6f);
+            var look = new Vector3(-7.5f, 4.8f, 1.8f);
+            try
+            {
+                properties.SetFloat("_HasDirection", 0);
+                renderer.SetPropertyBlock(properties);
+                Capture(camera, target, pixels, directory, "bedroom-no-direction", eye, look);
+                renderer.SetPropertyBlock(saved);
+                renderer.GetPropertyBlock(properties);
+                properties.SetFloat("_HasBakedLight", 0);
+                renderer.SetPropertyBlock(properties);
+                Capture(camera, target, pixels, directory, "bedroom-no-bake", eye, look);
+                properties.SetFloat("_HasNormal", 0);
+                renderer.SetPropertyBlock(properties);
+                Capture(camera, target, pixels, directory, "bedroom-no-bake-normal", eye, look);
+            }
+            finally { renderer.SetPropertyBlock(saved); }
         }
 
         private static void Capture(Camera camera, RenderTexture target, Texture2D pixels, string directory,

@@ -50,6 +50,8 @@ def validate(path):
                 material, indices = unpack("II")
                 if material >= len(materials) or not 0 < indices <= 15000000 or indices % 3:
                     raise ValueError("Invalid submesh: " + name)
+                if name == "mHEP_HotTub_Water" and not materials[material].get("water"):
+                    raise ValueError("Hot tub water material is missing")
                 referenced.add(material)
                 if name.lower().startswith("f_grass_") and not materials[material].get("base"):
                     raise ValueError("Missing grass texture: " + name)
@@ -60,6 +62,8 @@ def validate(path):
         if stream.read(1) or not all(counts[k] for k in ("walls", "floors", "stairs")):
             raise ValueError("Incomplete scene or trailing data")
     required = ("frontdoor_door", "doorframea", "doorframeb",
+                "bedsidetable_left", "bedsidetable_right",
+                "mhep_hottub", "mhep_hottub_water",
                 "house_exterior_lod0", "wooddeck", "lp_path", "f_grass_plain_lod0",
                 "lp_gazebo", "gazebo rug", "lp_path_lining_", "coffeetable", "drawera",
                 "bodyexternal", "cabinetdoor_topnarrow_l_lp", "cabinetdoor_topnarrow_r_lp",
@@ -70,6 +74,14 @@ def validate(path):
     lining = sum(v for k, v in names.items() if k.startswith("lp_path_lining_"))
     if lining < 100:
         raise ValueError("Incomplete garden path edging: " + str(lining))
+    expected_details = {
+        "pillow2": 4, "candlebig_lod0": 3, "candlesmall_lod0": 4,
+        "picture01_": 6, "picture02_": 6, "photoframe": 9,
+    }
+    for prefix, minimum in expected_details.items():
+        actual = sum(value for name, value in names.items() if name.startswith(prefix))
+        if actual < minimum:
+            raise ValueError(f"Missing scene details: {prefix} ({actual}/{minimum})")
     prefix = "PartyQuestMap/SceneV3/"
     for i in referenced:
         for key in ("base", "normal", "mask", "emissionMap"):
@@ -94,6 +106,12 @@ def validate(path):
         dimensions = struct.unpack("<III", stream.read(12))
     if dimensions != (85, 31, 244) or backing.stat().st_size != 12 + 85 * 31 * 244 * 4:
         raise ValueError("Invalid interior backing volume")
+    for floor in ("Lower", "Upper"):
+        contact = scene.parent / ("FloorContact" + floor + ".png")
+        with contact.open("rb") as image:
+            header = image.read(24)
+        if header[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", header[16:24]) != (1024, 768):
+            raise ValueError("Invalid floor contact map: " + str(contact))
     return {"objects": dict(counts), "keyObjects": {n: sum(v for k, v in names.items() if k.startswith(n)) for n in required},
             "materials": len(referenced),
             "bakedLightmaps": sum(bool(x["color"]) for x in lights)}

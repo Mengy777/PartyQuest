@@ -21,6 +21,16 @@ Shader "PartyQuest/Surface"
         _Cutoff ("Cutoff", Float) = 0
         _HasNormal ("Has normal", Float) = 0
         _HasMask ("Has mask", Float) = 0
+        _MaskRemapMin ("Mask remap minimum", Vector) = (0,0,0,0)
+        _MaskRemapMax ("Mask remap maximum", Vector) = (1,1,1,1)
+        _CanReflect ("Reflective material", Float) = 0
+        _ReflectionProbe ("Baked reflection", Cube) = "black" {}
+        _HasReflectionProbe ("Has baked reflection", Float) = 0
+        _TransparentSurface ("Transparent surface", Float) = 0
+        _HasFloorContact ("Has floor contact shading", Float) = 0
+        _BakedLightLimit ("Baked light soft limit", Float) = 0
+        _FloorContactLower ("Lower floor contact", 2D) = "black" {}
+        _FloorContactUpper ("Upper floor contact", 2D) = "black" {}
         _HasBakedLight ("Has baked light", Float) = 0
         _HasDirection ("Has direction", Float) = 0
         _NightOutside ("Night exterior", Float) = 0
@@ -57,11 +67,14 @@ Shader "PartyQuest/Surface"
             sampler2D _BaseMap, _NormalMap, _MaskMap, _EmissionMap, _BakedLight, _BakedDirection;
             sampler2D _OutdoorLightLow, _OutdoorLightMiddle, _OutdoorLightHigh;
             sampler3D _InteriorBacking;
+            samplerCUBE _ReflectionProbe;
+            sampler2D _FloorContactLower, _FloorContactUpper;
             float4 _Color, _BaseST, _NormalST, _MaskST, _EmissionST, _EmissionColor;
             float _NormalScale, _Metallic, _Smoothness, _Cutoff;
             float _HasNormal, _HasMask, _HasBakedLight, _HasDirection, _FloorPattern, _HasEmissionMap, _NightOutside;
             float _SurfaceExposure, _InteriorShell, _HasOutdoorLight, _HasInteriorBacking;
-            float4 _SurfaceTint;
+            float _HasReflectionProbe, _TransparentSurface, _HasFloorContact, _CanReflect, _BakedLightLimit;
+            float4 _SurfaceTint, _MaskRemapMin, _MaskRemapMax;
 
             float3 filmic(float3 x)
             {
@@ -142,7 +155,8 @@ Shader "PartyQuest/Surface"
                 float ao = 1;
                 if (_HasMask > 0.5)
                 {
-                    float4 mask = tex2D(_MaskMap, uvTransform(i.uv.xy, _MaskST));
+                    float4 mask = lerp(_MaskRemapMin, _MaskRemapMax,
+                        tex2D(_MaskMap, uvTransform(i.uv.xy, _MaskST)));
                     metallic = mask.r;
                     ao = mask.g;
                     smoothness = mask.a;
@@ -163,6 +177,13 @@ Shader "PartyQuest/Surface"
                     lighting = float3(0.58, 0.54, 0.48) + d * float3(0.32, 0.29, 0.25);
                 }
                 lighting = max(lighting, float3(0.06, 0.065, 0.075));
+                // Painted walls should retain their color in very bright lightmap
+                // texels. Roll off the peak before the final exposure transform.
+                if (_BakedLightLimit > 0)
+                {
+                    float peak = max(lighting.r, max(lighting.g, lighting.b));
+                    lighting /= 1 + max(peak - _BakedLightLimit, 0) / _BakedLightLimit;
+                }
                 float luminance = dot(lighting, float3(0.2126, 0.7152, 0.0722));
                 lighting = lerp(luminance.xxx, lighting, 0.78);
                 float pattern = 1;
@@ -178,8 +199,9 @@ Shader "PartyQuest/Surface"
                 float3 halfDir = normalize(view + normalize(float3(-0.3, 0.85, -0.4)));
                 float spec = pow(saturate(dot(n, halfDir)), lerp(8.0, 128.0, saturate(smoothness)));
                 float3 diffuse = baseColor.rgb * max(lighting, 0) * lerp(1, ao, 0.5) * pattern;
-                diffuse *= 1 - saturate(metallic) * 0.35;
-                diffuse += spec * lerp(float3(0.012, 0.012, 0.012), baseColor.rgb * 0.08, saturate(metallic));
+                bool useReflection = _HasReflectionProbe > 0.5 && _CanReflect > 0.5;
+                diffuse *= 1 - saturate(metallic) * (useReflection ? 1.0 : 0.35);
+                diffuse += spec * lerp(float3(0.004, 0.004, 0.004), baseColor.rgb * 0.025, saturate(metallic));
                 float3 emission = _EmissionColor.rgb;
                 if (_HasEmissionMap > 0.5)
                     emission *= tex2D(_EmissionMap, uvTransform(i.uv.xy, _EmissionST)).rgb;
@@ -187,6 +209,18 @@ Shader "PartyQuest/Surface"
                 float3 nightTint = lerp(float3(1, 1, 1), float3(0.68, 0.78, 1.0), _NightOutside);
                 float3 lit = diffuse * lerp(0.24, 0.20, _NightOutside)
                     * _SurfaceExposure * _SurfaceTint.rgb * nightTint + emission;
+                if (_HasFloorContact > 0.5)
+                {
+                    float2 uv = (i.worldPosition.xz - float2(-10, -7)) / float2(20, 13);
+                    float inside = step(0, uv.x) * step(uv.x, 1) * step(0, uv.y) * step(uv.y, 1);
+                    float level = i.worldPosition.y > 2 ? 3.47 : 0.24;
+                    if (i.worldPosition.y < 2 && i.worldPosition.x < -1.53 && i.worldPosition.z > -1.65)
+                        level = 0.05;
+                    float contact = i.worldPosition.y > 2 ? tex2D(_FloorContactUpper, uv).r : tex2D(_FloorContactLower, uv).r;
+                    float floorWeight = (1 - smoothstep(0.08, 0.30, abs(i.worldPosition.y - level)))
+                        * smoothstep(0.5, 0.9, n.y);
+                    lit *= 1 - contact * inside * floorWeight * 0.38;
+                }
                 if (_HasOutdoorLight > 0.5)
                 {
                     float2 uv = (i.worldPosition.xz - float2(-20, -25)) / 40;
@@ -205,7 +239,24 @@ Shader "PartyQuest/Surface"
                     lit += baseColor.rgb * field * inField * (1 - house * ground) * _SurfaceExposure
                         * (0.35 + 0.65 * saturate(n.y)) * 0.22;
                 }
-                return float4(filmic(lit), baseColor.a);
+                float3 result = filmic(lit);
+                if (useReflection)
+                {
+                    float facing = saturate(dot(n, view));
+                    float3 f0 = lerp(float3(0.04, 0.04, 0.04), saturate(baseColor.rgb), saturate(metallic));
+                    float3 fresnel = f0 + (1 - f0) * pow(1 - facing, 5);
+                    float3 reflected = texCUBElod(_ReflectionProbe,
+                        float4(reflect(-view, n), (1 - saturate(smoothness)) * 6)).rgb;
+                    float3 weight = fresnel * lerp(0.25, 1, saturate(smoothness));
+                    // Keep the diffuse texture visible on opaque dielectrics at
+                    // grazing angles when sampling the low-resolution probes.
+                    if (_TransparentSurface < 0.5)
+                        weight = min(weight, lerp(0.2, 1.0, saturate(metallic)));
+                    result = lerp(result, reflected, saturate(weight));
+                    if (_TransparentSurface > 0.5)
+                        baseColor.a = max(baseColor.a, max(weight.r, max(weight.g, weight.b)) * 0.8);
+                }
+                return float4(result, baseColor.a);
             }
             ENDCG
         }

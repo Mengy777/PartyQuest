@@ -8,10 +8,10 @@ namespace PartyQuest
 {
     [Serializable] internal sealed class SceneMaterialData
     {
-        public float[] tint, baseST, normalST, maskST, emission, emissionST;
+        public float[] tint, baseST, normalST, maskST, emission, emissionST, maskRemapMin, maskRemapMax, waterColor;
         public string @base, normal, mask, emissionMap;
         public float metallic, smoothness, normalScale, cutoff;
-        public bool transparent;
+        public bool transparent, water;
         public int baseWrap, normalWrap, maskWrap, emissionWrap;
     }
 
@@ -32,6 +32,7 @@ namespace PartyQuest
         private readonly Dictionary<long, Material> materials = new Dictionary<long, Material>();
         private readonly Dictionary<int, Texture2D> lights = new Dictionary<int, Texture2D>();
         private readonly Texture2D outdoorLow, outdoorMiddle, outdoorHigh;
+        private readonly Texture2D floorContactLower, floorContactUpper;
         private Texture3D interiorBacking;
 
         public SceneAppearance(string manifest = "PartyQuestMap/SceneV3/materials")
@@ -45,6 +46,8 @@ namespace PartyQuest
             outdoorLow = Resources.Load<Texture2D>("PartyQuestMap/OutdoorLightLow");
             outdoorMiddle = Resources.Load<Texture2D>("PartyQuestMap/OutdoorLightMiddle");
             outdoorHigh = Resources.Load<Texture2D>("PartyQuestMap/OutdoorLightHigh");
+            floorContactLower = Resources.Load<Texture2D>("PartyQuestMap/FloorContactLower");
+            floorContactUpper = Resources.Load<Texture2D>("PartyQuestMap/FloorContactUpper");
             if (manifest == "PartyQuestMap/SceneV3/materials" && SystemInfo.supports3DTextures)
                 interiorBacking = LoadInteriorBacking();
         }
@@ -77,6 +80,17 @@ namespace PartyQuest
         private static int ReadInt(Unity.Collections.NativeArray<byte> bytes, int offset)
         {
             return bytes[offset] | bytes[offset + 1] << 8 | bytes[offset + 2] << 16 | bytes[offset + 3] << 24;
+        }
+
+        public void ApplyFloorContact(Renderer renderer)
+        {
+            if (floorContactLower == null || floorContactUpper == null) return;
+            var properties = new MaterialPropertyBlock();
+            renderer.GetPropertyBlock(properties);
+            properties.SetTexture("_FloorContactLower", floorContactLower);
+            properties.SetTexture("_FloorContactUpper", floorContactUpper);
+            properties.SetFloat("_HasFloorContact", 1);
+            renderer.SetPropertyBlock(properties);
         }
 
         private static Vector4 Vector(float[] values)
@@ -126,6 +140,22 @@ namespace PartyQuest
                 (nightExterior ? 1u : 0u) | (interiorShell ? 2u : 0u);
             if (materials.TryGetValue(key, out var existing)) return existing;
             var source = data.materials[index];
+            if (source.water)
+            {
+                var shader = Resources.Load<Shader>("PartyQuestWater");
+                if (shader == null) throw new InvalidOperationException("Hot tub water shader is missing.");
+                var water = new Material(shader);
+                var wave = Texture(source.normal, source.normalWrap);
+                if (wave != null) water.SetTexture("_WaveNormal", wave);
+                water.SetVector("_WaterColor", Vector(source.waterColor));
+                if (outdoorLow != null && outdoorMiddle != null)
+                {
+                    water.SetTexture("_OutdoorLightLow", outdoorLow);
+                    water.SetTexture("_OutdoorLightMiddle", outdoorMiddle);
+                }
+                materials.Add(key, water);
+                return water;
+            }
             var material = SurfaceMaterials.Create(Color.white);
             material.SetInt("_Cull", (int)CullMode.Off);
             material.SetFloat("_InteriorShell", interiorShell && !source.transparent && source.cutoff <= 0 ? 1 : 0);
@@ -150,6 +180,12 @@ namespace PartyQuest
             if (emission != null) material.SetTexture("_EmissionMap", emission);
             material.SetFloat("_HasNormal", normal != null ? 1 : 0);
             material.SetFloat("_HasMask", mask != null ? 1 : 0);
+            material.SetVector("_MaskRemapMin", source.maskRemapMin == null ? Vector4.zero : Vector(source.maskRemapMin));
+            material.SetVector("_MaskRemapMax", source.maskRemapMax == null ? Vector4.one : Vector(source.maskRemapMax));
+            float maxMetal = mask != null && source.maskRemapMax != null ? source.maskRemapMax[0] : source.metallic;
+            float maxSmooth = mask != null && source.maskRemapMax != null ? source.maskRemapMax[3] : source.smoothness;
+            material.SetFloat("_CanReflect", source.transparent || maxMetal > 0.25f || maxSmooth > 0.65f ? 1 : 0);
+            material.SetFloat("_TransparentSurface", source.transparent ? 1 : 0);
             material.SetFloat("_HasEmissionMap", emission != null ? 1 : 0);
             material.SetFloat("_NormalScale", source.normalScale);
             material.SetFloat("_Metallic", source.metallic);

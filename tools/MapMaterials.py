@@ -41,6 +41,7 @@ class SceneMaterials:
             "baseST": [1, 1, 0, 0], "normalST": [1, 1, 0, 0],
             "maskST": [1, 1, 0, 0], "metallic": 0, "smoothness": 0.5,
             "normalScale": 0, "cutoff": 0, "transparent": False,
+            "maskRemapMin": [0, 0, 0, 0], "maskRemapMax": [1, 1, 1, 1],
             "emission": [0, 0, 0, 1], "emissionMap": "", "emissionST": [1, 1, 0, 0], "emissionWrap": 0,
             "baseWrap": 0, "normalWrap": 0, "maskWrap": 0
         }]
@@ -96,9 +97,18 @@ class SceneMaterials:
             "transparent": bool(floats.get("_SurfaceType", 0) > 0.5),
             "emission": color(cols.get("_EmissiveColor"), [0, 0, 0, 1])
         }
+        result["water"] = mat.m_Name == "HotTubWaterHDRP"
+        result["waterColor"] = color(cols.get("_WaterColor"), [0, 0.7, 0.7, 1])
+        # HDRP remaps the packed mask's metallic, occlusion and smoothness channels.
+        result["maskRemapMin"] = [float(floats.get("_MetallicRemapMin", 0)),
+                                   float(floats.get("_AORemapMin", 0)), 0,
+                                   float(floats.get("_SmoothnessRemapMin", 0))]
+        result["maskRemapMax"] = [float(floats.get("_MetallicRemapMax", 1)),
+                                   float(floats.get("_AORemapMax", 1)), 1,
+                                   float(floats.get("_SmoothnessRemapMax", 1))]
         for kind, names, prefix in (
             ("base", ("_BaseColorMap", "_MainTex", "_BaseMap", "_Albedo_RGB_Alpha_A"), "b"),
-            ("normal", ("_NormalMap", "_BumpMap", "_Normal"), "n"),
+            ("normal", ("_WaveNormals",) if result["water"] else ("_NormalMap", "_BumpMap", "_Normal"), "n"),
             ("mask", ("_MaskMap",), "m")
         ):
             env = next((tex[n] for n in names if n in tex and tex[n].m_Texture

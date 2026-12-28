@@ -153,13 +153,25 @@ namespace PartyQuest
                             bool microwavePart = IsMicrowavePart(name);
                             if (cabinetPanel) exposure = 2.2f;
                             if (microwavePart) exposure = 2.4f;
+                            bool bedsideTable = name.StartsWith("BedsideTable_", StringComparison.Ordinal);
+                            if (bedsideTable) exposure = 1.3f;
                             properties.SetFloat("_SurfaceExposure", exposure);
+                            if (category == 0 && name.StartsWith("Walls", StringComparison.OrdinalIgnoreCase))
+                                properties.SetFloat("_BakedLightLimit", 2.0f);
                             if (category == 1 || category == 3)
                                 properties.SetVector("_SurfaceTint", new Vector4(0.90f, 0.94f, 1.25f, 1f));
-                            else if (cabinetPanel || microwavePart)
+                            else if (cabinetPanel || microwavePart || bedsideTable)
                                 properties.SetVector("_SurfaceTint", new Vector4(1.12f, 0.99f, 0.83f, 1f));
+                            else if (name.Equals("LP_WineRack", StringComparison.OrdinalIgnoreCase))
+                                properties.SetVector("_SurfaceTint", new Vector4(1.5f, 0.72f, 0.17f, 1f));
                             renderer.SetPropertyBlock(properties);
                         }
+                        // Large floor and wall meshes span several rooms. A single
+                        // cubemap on them produces conspicuous misplaced reflections.
+                        if (category != 0 && category != 1 && category != 2 && category != 3 &&
+                            Array.Exists(materials, m => m.GetFloat("_CanReflect") > 0.5f))
+                            SceneReflections.Apply(renderer, staticRoot.transform.InverseTransformPoint(renderer.bounds.center));
+                        if (category == 1) appearance.ApplyFloorContact(renderer);
                         if (name.Equals("FrontDoor_Door", StringComparison.OrdinalIgnoreCase)) frontDoorObject = obj;
                         if (name.Equals("FrontDoor_Post", StringComparison.OrdinalIgnoreCase)) frontFrame = mesh.bounds;
                         if (name.Equals("Door_slide", StringComparison.OrdinalIgnoreCase)) slideFrame = mesh.bounds;
@@ -192,12 +204,15 @@ namespace PartyQuest
                         {
                             AddShellCollision(obj, mesh, lifetime);
                         }
-                        else if (category != 7 || name.Equals("LP_Gazebo", StringComparison.OrdinalIgnoreCase))
+                        else if (category != 7 || name.Equals("LP_Gazebo", StringComparison.OrdinalIgnoreCase) ||
+                            name.Equals("mHEP_HotTub", StringComparison.OrdinalIgnoreCase))
                         {
                             var collider = obj.AddComponent<MeshCollider>();
                             collider.sharedMesh = mesh;
                             if (name.Equals("LP_Gazebo", StringComparison.OrdinalIgnoreCase))
                                 AddGazeboEntry(obj, mesh.bounds, lifetime);
+                            if (name.Equals("mHEP_HotTub", StringComparison.OrdinalIgnoreCase))
+                                AddHotTubEntry(obj, lifetime);
                         }
                         if (category == 1 || category == 3) obj.AddComponent<FloorSurface>();
                         if (door && bounds.SqrDistance(Vector3.zero) < 0.25f)
@@ -288,6 +303,23 @@ namespace PartyQuest
             ramp.transform.SetParent(gazebo.transform, false);
             ramp.AddComponent<MeshCollider>().sharedMesh = rampMesh;
             ramp.AddComponent<FloorSurface>();
+        }
+
+        private static void AddHotTubEntry(GameObject tub, SceneAppearanceLifetime lifetime)
+        {
+            // Bridge the original three risers for the character controller.
+            var mesh = new Mesh { name = "Hot tub entry collision" };
+            mesh.vertices = new[] {
+                new Vector3(1.25f, -0.02f, -13.9f), new Vector3(2.35f, -0.02f, -13.9f),
+                new Vector3(2.35f, 1.18f, -15.42f), new Vector3(1.25f, 1.18f, -15.42f)
+            };
+            mesh.triangles = new[] { 0, 1, 2, 0, 2, 3 };
+            mesh.RecalculateBounds();
+            lifetime.meshes.Add(mesh);
+            var entry = new GameObject("Hot tub entry collision");
+            entry.transform.SetParent(tub.transform, false);
+            entry.AddComponent<MeshCollider>().sharedMesh = mesh;
+            entry.AddComponent<FloorSurface>();
         }
 
         private static void CloseFrontDoor(GameObject door, Bounds frame)

@@ -14,6 +14,7 @@ from MapMaterials import SceneMaterials
 # Ordinary architectural pieces, furniture and landscaping only.
 EXTRA = (
     (0, r"lp_gazebo"),
+    (7, r"mhep_hottub(?:_water)?"),
     (0, r"(?:bathroom|bedroom|livingroom|kitchen|exterior|interior|walltiles)(?:walls|_hole?y|_solid)?|walltiles_(?:holey|solid)|(?:fence(?:dark)?_backyard_tile|behindbackyardfence|fence_hatchhole|fencemovable)(?:[ _]?[0-9]+)?"),
     (1, r"(?:bathroom|bedroom|livingroom|kitchen)floor|ground|groundescapehatch|terrain_close|cb_environment_floor"),
     (2, r"roof"),
@@ -24,6 +25,10 @@ EXTRA = (
     (7, r"(?:background_(?:house_[ab]|bush_6x)|tree_(?:billboard|background)|treesmall_static|tree_groundplane|grass|grassbigdetail01|bush_nut_02|plant_(?:bush(?:_b)?|hedgebush|treebush)|bushes|lamp_street_high)"),
     (1, r"gazebo rug|wooddeck|lp_path|pathway_spline_(?:gazebo__path|hottub_path)_prefab"),
     (6, r"coffeetable|drawer(?:_?[abc])?|lamppoint|lampwall_noshadow|trashbag"),
+    (6, r"pillow2"),
+    (6, r"candle(?:small_lod0|big_lod0|_holder_(?:glass|tall))"),
+    (6, r"picture0[12]_(?:small|mid|big)"),
+    (6, r"photoframe[a-e]|picture_big|picturesetc"),
     (6, r"carpetround_(?:blue|orange)|computer|fireplace|tvstand_mdl"),
     (7, r"f_grass_(?:plain|buttercup|daisy)_lod0|spurgegrasssdetail0[12]|chamomileflowersdetail02|blindnessflowersdetail01|lp_(?:path_lining|rocks_[123]_prefab|gardenlight)|tree_trunk_in_yard|terrain_distance(?:_[0-9]+)?|lantern(?:_glass)?"),
     (7, r"fernsminidetail01|mhep_firepit01(?:_lid)?"),

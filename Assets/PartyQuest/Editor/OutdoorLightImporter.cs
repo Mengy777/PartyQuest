@@ -7,16 +7,18 @@ namespace PartyQuest.Editor
     {
         private void OnPreprocessTexture()
         {
-            if (!assetPath.StartsWith("Assets/LocalGame/Resources/PartyQuestMap/OutdoorLight") ||
-                !assetPath.EndsWith(".png")) return;
+            bool outdoor = assetPath.StartsWith("Assets/LocalGame/Resources/PartyQuestMap/OutdoorLight");
+            bool contact = assetPath.StartsWith("Assets/LocalGame/Resources/PartyQuestMap/FloorContact");
+            if ((!outdoor && !contact) || !assetPath.EndsWith(".png")) return;
             var importer = (TextureImporter)assetImporter;
             importer.textureType = TextureImporterType.Default;
             importer.sRGBTexture = false;
             importer.mipmapEnabled = false;
+            importer.npotScale = TextureImporterNPOTScale.None;
             importer.wrapMode = TextureWrapMode.Clamp;
             importer.filterMode = FilterMode.Bilinear;
             importer.textureCompression = TextureImporterCompression.Uncompressed;
-            importer.maxTextureSize = 512;
+            importer.maxTextureSize = contact ? 1024 : 512;
         }
     }
 }

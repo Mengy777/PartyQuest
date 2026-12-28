@@ -103,6 +103,9 @@ def bake(path, output):
                 lighting *= ((normal * (d[:, :3] - 0.5)).sum(axis=1, keepdims=True) + 0.5) / np.maximum(d[:, 3:4], 0.0001)
         else:
             lighting = np.broadcast_to([0.75, 0.69, 0.61], base.shape).copy()
+        lighting = np.maximum(lighting, [0.06, 0.065, 0.075])
+        peak = lighting.max(axis=1, keepdims=True)
+        lighting /= 1 + np.maximum(peak - 2.0, 0) / 2.0
         luminance = (lighting * [0.2126, 0.7152, 0.0722]).sum(axis=1, keepdims=True)
         lighting = np.maximum(0.06, luminance * 0.22 + lighting * 0.78)
         colors.append(np.clip(base * lighting * 0.24 * 0.48, 0, 4).astype(np.float32))

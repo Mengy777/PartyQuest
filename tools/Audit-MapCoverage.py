@@ -22,7 +22,11 @@ SAFE = re.compile(
     r"lamp|light|switch|outlet|curtain|blind|rug|carpet|plant|vase|"
     r"computer|keyboard|monitor|television|tv|books?|clock|speaker|"
     r"fence|path|deck|porch|gazebo|hottub|barbecue|grill|fireplace|"
-    r"trash|washer|dryer|towel|soap|plate|cup|bottle|fruit|cereal|pencil|pen)"
+    r"trash|washer|dryer|towel|soap|plate|cup|bottle|fruit|cereal|pencil|pen|"
+    r"mirror|faucet|tap|shower|sink|handrail|banister|railing|baseboard|molding|"
+    r"trim|pillar|column|beam|doorhandle|doorknob|windowframe|switch|radiator|"
+    r"drain|vent|sconce|lightfixture|lampshade|lampstand|tile|wainscot|"
+    r"pillow|candle|photoframe|picture)"
     r"[a-z0-9 _().-]*$", re.I)
 
 
@@ -55,6 +59,9 @@ def main():
             go = obj.read()
             name = go.m_Name or ""
             if not go.m_IsActive or original.EXCLUDE.search(name) or not SAFE.fullmatch(name):
+                continue
+            # Lower-detail meshes and helper surfaces are not missing visible objects.
+            if re.search(r"lod[1-9]|shadow|helper|blocker|reflection|trigger|backup|light leak|lampp?oint", name, re.I):
                 continue
             parts = {p.type.name: p for p in original.parts(go)}
             if "SkinnedMeshRenderer" in parts or not all(k in parts for k in ("Transform", "MeshFilter", "MeshRenderer")):

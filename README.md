@@ -3,6 +3,7 @@
 Неофициальный прототип окружения House Party для автономных Meta Quest 3 и 3S на Unity и OpenXR.
 
 Планы развития описаны в [ROADMAP.md](ROADMAP.md).
+Изменения карты и результаты проверок описаны в [docs/MapFidelity.md](docs/MapFidelity.md).
 
 ## Окружение
 
@@ -24,11 +25,16 @@ python -B .\tools\Export-GameMap.py --data 'D:\Games\0\House Party\HouseParty_Da
 python -B .\tools\Validate-GameMap.py
 ```
 
-Экспорт карты также создаёт три локальные карты уличного освещения и объёмную подложку для стен. Их можно обновить отдельно.
+Экспорт карты также создаёт карты уличного освещения, объёмную подложку стен и контактное затемнение пола. Включены джакузи с поверхностью воды, картины, рамки, свечи и подушки беседки. Трава удаляется в местах пересечения с дорожками, настилом и другими твёрдыми поверхностями по их геометрии. Две прикроватные тумбы восстанавливаются из исходных теневых мешей с приближённым материалом дерева. После экспорта запеките отражения в Unity через `PartyQuest > Bake scene reflections` или методом `PartyQuest.Editor.SceneReflectionBaker.Bake`. Для запекания нужен графический режим редактора.
+
+Экспорт выравнивает мебель второго этажа по полу и переносит вместе с ней предметы, найденные на её поверхностях.
+
+Проверка расстановки небольших предметов запускается командой `python -B .\tools\Audit-ObjectPlacement.py`. Отчёт с исходными координатами, поправками и результатами проверки опоры сохраняется в `.cache/coverage/object-placement.json`. Лучевые пробы отмечают возможные проблемы, которые требуют визуальной проверки.
 
 ```powershell
 python -B .\tools\Export-OutdoorLighting.py --data 'D:\Games\0\House Party\HouseParty_Data'
 python -B .\tools\Export-InteriorBacking.py
+python -B .\tools\Export-FloorContact.py
 python -B .\tools\Audit-SceneEnvelope.py --shell-only --probe front-entry --probe patio-entry
 ```
 

@@ -112,6 +112,14 @@ def export(data, output):
     with tempfile.TemporaryDirectory(dir=stage_root) as temporary:
         stage = Path(temporary)
         export_scene(data, stage / "house.bytes", stage / "SceneV3", sys.modules[__name__])
+        bedside = importlib.import_module("Export-BedsideTables")
+        bedside.append(data, stage / "house.bytes")
+        alignment = importlib.import_module("Align-UpperFloorFurniture")
+        alignment.align(stage / "house.bytes")
+        alignment.clear_bed_wall(stage / "house.bytes")
+        alignment.settle_bed_desk_props(stage / "house.bytes")
+        foliage = importlib.import_module("Trim-GroundFoliage")
+        foliage.trim(stage / "house.bytes")
         sync_scene(stage / "SceneV3", output.parent / "SceneV3")
         temporary_map = output.with_suffix(".tmp")
         shutil.copyfile(stage / "house.bytes", temporary_map)
@@ -121,6 +129,8 @@ def export(data, output):
         lighting.bake(lighting.collect(data / "level4"), output.parent)
         backing = importlib.import_module("Export-InteriorBacking")
         backing.bake(output, output.parent / "InteriorBacking.bytes")
+        contact = importlib.import_module("Export-FloorContact")
+        contact.bake(output, output.parent)
 
 def main():
     parser = argparse.ArgumentParser()
