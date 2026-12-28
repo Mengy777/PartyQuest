@@ -157,7 +157,14 @@ namespace PartyQuest
                             if (bedsideTable) exposure = 1.3f;
                             properties.SetFloat("_SurfaceExposure", exposure);
                             if (category == 0 && name.StartsWith("Walls", StringComparison.OrdinalIgnoreCase))
+                            {
                                 properties.SetFloat("_BakedLightLimit", 2.0f);
+                                // Some source wall lightmap regions are unlit in the
+                                // static export. Keep their plaster visible indoors.
+                                properties.SetVector("_BakedLightFloor", new Vector4(0.8f, 0.61f, 0.42f, 0));
+                                if (name.Equals("Walls_10", StringComparison.OrdinalIgnoreCase))
+                                    properties.SetFloat("_LaundryPlaster", 1);
+                            }
                             if (category == 1 || category == 3)
                                 properties.SetVector("_SurfaceTint", new Vector4(0.90f, 0.94f, 1.25f, 1f));
                             else if (cabinetPanel || microwavePart || bedsideTable)

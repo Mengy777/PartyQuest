@@ -53,6 +53,10 @@ class SceneMaterials:
         if not pointer or not pointer.m_PathID:
             return "", 0
         obj = pointer.deref()
+        # Video players and mirrors can refer to runtime render targets.
+        # Those targets have no readable source pixels in the scene assets.
+        if obj.type.name != "Texture2D":
+            return "", 0
         key = (*identity(obj), kind)
         if key in self.textures:
             return self.textures[key]

@@ -29,6 +29,8 @@ Shader "PartyQuest/Surface"
         _TransparentSurface ("Transparent surface", Float) = 0
         _HasFloorContact ("Has floor contact shading", Float) = 0
         _BakedLightLimit ("Baked light soft limit", Float) = 0
+        _BakedLightFloor ("Baked light minimum", Vector) = (0,0,0,0)
+        _LaundryPlaster ("Laundry plaster", Float) = 0
         _FloorContactLower ("Lower floor contact", 2D) = "black" {}
         _FloorContactUpper ("Upper floor contact", 2D) = "black" {}
         _HasBakedLight ("Has baked light", Float) = 0
@@ -69,7 +71,8 @@ Shader "PartyQuest/Surface"
             sampler3D _InteriorBacking;
             samplerCUBE _ReflectionProbe;
             sampler2D _FloorContactLower, _FloorContactUpper;
-            float4 _Color, _BaseST, _NormalST, _MaskST, _EmissionST, _EmissionColor;
+            float4 _Color, _BaseST, _NormalST, _MaskST, _EmissionST, _EmissionColor, _BakedLightFloor;
+            float _LaundryPlaster;
             float _NormalScale, _Metallic, _Smoothness, _Cutoff;
             float _HasNormal, _HasMask, _HasBakedLight, _HasDirection, _FloorPattern, _HasEmissionMap, _NightOutside;
             float _SurfaceExposure, _InteriorShell, _HasOutdoorLight, _HasInteriorBacking;
@@ -176,7 +179,7 @@ Shader "PartyQuest/Surface"
                     float d = abs(dot(n, normalize(float3(-0.3, 0.85, -0.4))));
                     lighting = float3(0.58, 0.54, 0.48) + d * float3(0.32, 0.29, 0.25);
                 }
-                lighting = max(lighting, float3(0.06, 0.065, 0.075));
+                lighting = max(lighting, max(float3(0.06, 0.065, 0.075), _BakedLightFloor.rgb));
                 // Painted walls should retain their color in very bright lightmap
                 // texels. Roll off the peak before the final exposure transform.
                 if (_BakedLightLimit > 0)
@@ -209,6 +212,15 @@ Shader "PartyQuest/Surface"
                 float3 nightTint = lerp(float3(1, 1, 1), float3(0.68, 0.78, 1.0), _NightOutside);
                 float3 lit = diffuse * lerp(0.24, 0.20, _NightOutside)
                     * _SurfaceExposure * _SurfaceTint.rgb * nightTint + emission;
+                if (_LaundryPlaster > 0.5)
+                {
+                    float3 p = i.worldPosition;
+                    float area = (1 - smoothstep(0.06, 0.16, abs(p.x - 3.94)))
+                        * smoothstep(-4.1, -3.9, p.z) * (1 - smoothstep(-2.4, -2.2, p.z))
+                        * smoothstep(3.4, 3.6, p.y);
+                    float textureDetail = 0.9 + 0.1 * saturate(baseColor.b);
+                    lit = lerp(lit, float3(0.10, 0.065, 0.038) * textureDetail, area);
+                }
                 if (_HasFloorContact > 0.5)
                 {
                     float2 uv = (i.worldPosition.xz - float2(-10, -7)) / float2(20, 13);

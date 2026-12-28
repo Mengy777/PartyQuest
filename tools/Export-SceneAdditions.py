@@ -21,6 +21,10 @@ from MapMaterials import SceneMaterials
 original = importlib.import_module("Export-GameMap")
 MAP = ROOT / "Assets/LocalGame/Resources/PartyQuestMap/house.bytes"
 GROUPS = {
+    "birch-art": (6, Counter({"BirchPic": 2})),
+    "wall-art": (6, Counter({"OwlPic": 1, "NeonText": 1, "PRE_DEC_Painting_01": 1,
+                              "PRE_DEC_Painting_13": 1, "LP_NeonSign_LOD0": 1, "Screen": 2})),
+    "laundry-art": (6, Counter({"D_Body": 1, "D_Door": 1, "LP_Canvas_A": 2, "LP_Canvas_B": 1})),
     "hot-tub": (7, Counter(["mHEP_HotTub", "mHEP_HotTub_Water"])),
     "gazebo-cushions": (6, Counter(["Pillow2", "Pillow2 (1)", "Pillow2 (2)", "Pillow2 (3)"])),
     "candles": (6, Counter({"CandleBig_LOD0": 3, "CandleSmall_LOD0": 4,
@@ -88,6 +92,10 @@ def append(data, path, group):
             continue
         transform = parts["Transform"].read()
         renderer = parts["MeshRenderer"].read()
+        if source_name == "Screen":
+            from MapScene import under_object
+            if not any(under_object(transform, parent) for parent in ("tv", "lp_tvscreen_prefab")):
+                continue
         parent = transform.m_Father
         enabled = bool(renderer.m_Enabled)
         while parent and parent.m_PathID:
@@ -115,9 +123,9 @@ def append(data, path, group):
         subs = [sub for sub in subs if sub]
         used = sorted({i for sub in subs for tri in sub for i in tri})
         remap = {old: new for new, old in enumerate(used)}
-        has_normal = len(handler.m_Normals) == len(handler.m_Vertices)
-        has_uv = len(handler.m_UV0) == len(handler.m_Vertices)
-        has_uv2 = len(handler.m_UV1) == len(handler.m_Vertices)
+        has_normal = len(handler.m_Normals or []) == len(handler.m_Vertices)
+        has_uv = len(handler.m_UV0 or []) == len(handler.m_Vertices)
+        has_uv2 = len(handler.m_UV1 or []) == len(handler.m_Vertices)
         light = int(getattr(renderer, "m_LightmapIndex", 65535))
         if not has_uv2 or not 0 <= light < len(materials.lightmaps) or not materials.lightmaps[light]["color"]:
             light = -1
