@@ -85,6 +85,16 @@ def surface_mask(data, entries):
     # The space under the open hot-tub steps is also kept clear of grass.
     draw.polygon([pixel(x, z) for x, z in ((1.25, -13.9), (2.35, -13.9),
                                            (2.35, -15.42), (1.25, -15.42))], fill=255)
+    # The exterior shell has no floor triangles in the garage wall strip.
+    # Mask that strip as well as the garage floor to keep grass outside.
+    draw.polygon([pixel(x, z) for x, z in ((-9.02, -1.65), (-7.98, -1.65),
+                                           (-7.98, 5.52), (-9.02, 5.52))], fill=255)
+    for _, _, name, _, vertex, nv, subs in entries:
+        if name.lower() != "floor_garage":
+            continue
+        p = points(data, vertex, nv)[:, :3]
+        for tri in p[np.concatenate(faces(data, subs))]:
+            draw.polygon([pixel(float(v[0]), float(v[2])) for v in tri], fill=255)
     # A narrow margin prevents blades at the edges from entering paving.
     return maximum_filter(np.asarray(image), size=5)
 

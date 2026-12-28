@@ -28,3 +28,6 @@ Assets/LocalGame.meta
 
 # Optional locally installed Unity packages
 /Packages/com.unity.*
+
+# User-provided reference screenshots, kept locally
+References/Map/

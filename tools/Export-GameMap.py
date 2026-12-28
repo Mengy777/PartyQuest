@@ -118,6 +118,7 @@ def export(data, output):
         alignment.align(stage / "house.bytes")
         alignment.clear_bed_wall(stage / "house.bytes")
         alignment.settle_bed_desk_props(stage / "house.bytes")
+        importlib.import_module("Correct-GaragePlacement").correct(stage / "house.bytes")
         foliage = importlib.import_module("Trim-GroundFoliage")
         foliage.trim(stage / "house.bytes")
         sync_scene(stage / "SceneV3", output.parent / "SceneV3")
