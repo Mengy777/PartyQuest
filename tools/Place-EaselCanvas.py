@@ -38,7 +38,7 @@ def painting_vertices(target_origin, target_basis):
     normal = np.array([0, 0, 1]) @ target_basis.T
     vertices = []
     for (x, y), uv in zip(xy, [(1, 0), (0, 0), (0, 1), (1, 1)]):
-        position = np.array([x, y, .36]) @ target_basis.T + target_origin
+        position = (np.array([x, y, .36]) @ target_basis.T) / 1.1 + target_origin
         vertices.append([*position, *normal, *uv, 0, 0])
     return vertices
 
@@ -46,7 +46,7 @@ def painting_vertices(target_origin, target_basis):
 def place(path):
     data = path.read_bytes()
     entries = list(fmt.records(data))
-    target_origin = np.array([.988, 4.179, -3.311])
+    target_origin = np.array([.988, 4.179, -3.311]) / 1.1
     target_basis = basis((.936, 0, .353), (.09, .967, -.238))
     existing = next((e for e in entries if e[2] == "EaselCanvasPainting"), None)
     if existing:
@@ -67,7 +67,7 @@ def place(path):
     source_basis = basis((-1, 0, 0), (0, .995, -.098))
     points = fmt.points(data, offset, count).copy()
     local = (points[:, :3] - source_origin) @ source_basis
-    points[:, :3] = local @ target_basis.T + target_origin
+    points[:, :3] = ((points[:, :3] * 1.1 - source_origin) @ source_basis @ target_basis.T) / 1.1 + target_origin
     points[:, 3:6] = points[:, 3:6] @ source_basis @ target_basis.T
     source_faces = [(mat, np.frombuffer(data, dtype="<u4", count=size, offset=pos))
                     for mat, pos, size in subs]

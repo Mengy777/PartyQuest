@@ -9,9 +9,9 @@ namespace PartyQuest
             "Living", "Kitchen", "Hall", "Upstairs", "Bedroom", "Garage", "Patio", "Gazebo", "HotTub"
         };
         public static readonly Vector3[] Positions = {
-            new Vector3(6.8f, 1.7f, 2.3f), new Vector3(3.1f, 1.7f, -2.5f),
-            new Vector3(1.7f, 1.7f, 3.5f), new Vector3(5.7f, 5.1f, -1.7f),
-            new Vector3(-6.4f, 5.1f, 3.6f), new Vector3(-4.5f, 1.7f, 1.8f),
+            new Vector3(6.18f, 1.7f, 2.09f), new Vector3(2.82f, 1.7f, -2.27f),
+            new Vector3(1.55f, 1.7f, 3.18f), new Vector3(5.18f, 4.78f, -1.55f),
+            new Vector3(-5.82f, 4.78f, 3.27f), new Vector3(-4.09f, 1.7f, 1.64f),
             new Vector3(1.5f, 1.7f, -5.8f), new Vector3(9.5f, 1.8f, -12f),
             new Vector3(1.8f, 1.8f, -17f)
         };

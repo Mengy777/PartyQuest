@@ -119,6 +119,8 @@ namespace PartyQuest.Editor
                 CheckBedsideTables(root.transform);
                 CheckUpperFloorFurniture(root.transform);
                 CheckHotTub(root.transform);
+                CheckWalkableFaces(root.transform);
+                CheckOpenableObjects(root.transform);
                 // Walk through the kitchen entrance and into the room at player height.
                 var route = new[] {
                     new Vector3(6.2f, 0.2f, -1.45f),
@@ -147,8 +149,12 @@ namespace PartyQuest.Editor
                 SimulateWalk("kitchen", route, route[route.Length - 1].y);
                 SimulateWalk("stairs", new[] {
                     new Vector3(-0.75f, 0.24f, 4.3f),
-                    new Vector3(-0.75f, 3.47f, -0.35f)
-                }, 3.47f);
+                    new Vector3(-0.75f, 3.157f, -0.35f)
+                }, 3.157f);
+                SimulateWalk("stairs down", new[] {
+                    new Vector3(-0.75f, 3.157f, -0.35f),
+                    new Vector3(-0.75f, 0.24f, 4.3f)
+                }, 0.24f);
                 SimulateWalk("gazebo", new[] {
                     new Vector3(9.3f, 0.02f, -15.4f),
                     new Vector3(11.5f, 0.30f, -15.4f)
@@ -169,14 +175,14 @@ namespace PartyQuest.Editor
         {
             var environment = root.Find("House Party environment/Static environment");
             foreach (var table in new[] {
-                ("BedsideTable_Left", new Vector3(-7.68f, 4.5f, 0.63f), 4.067f),
-                ("BedsideTable_Right", new Vector3(-7.68f, 4.5f, 3.25f), 4.013f)
+                ("BedsideTable_Left", new Vector3(-7.68f, 4.5f, 0.63f), 3.75f),
+                ("BedsideTable_Right", new Vector3(-7.68f, 4.5f, 3.25f), 3.696f)
             })
             {
                 var collider = environment != null ? environment.Find(table.Item1)?.GetComponent<MeshCollider>() : null;
                 if (collider == null || !collider.Raycast(new Ray(table.Item2, Vector3.down), out var hit, 1f) ||
                     Mathf.Abs(hit.point.y - table.Item3) > 0.08f ||
-                    Mathf.Abs(collider.bounds.min.y - 3.473f) > 0.04f)
+                    Mathf.Abs(collider.bounds.min.y - 3.157f) > 0.04f)
                     throw new InvalidOperationException("Bedside table does not support its lamp: " + table.Item1);
             }
             Debug.Log("PartyQuest bedside table support checks passed.");
@@ -193,12 +199,12 @@ namespace PartyQuest.Editor
             foreach (var renderer in environment.GetComponentsInChildren<MeshRenderer>(true))
             {
                 if (renderer.name.Equals("AshleysBed_mdl", StringComparison.OrdinalIgnoreCase) &&
-                    renderer.bounds.min.x < 4.38f)
+                    renderer.bounds.min.x < 3.95f)
                     throw new InvalidOperationException("Bedroom furniture crosses the bathroom wall.");
-                if (Mathf.Abs(renderer.bounds.min.y - 3.473f) < 0.04f)
+                if (Mathf.Abs(renderer.bounds.min.y - 3.157f) < 0.04f)
                     expected.Remove(renderer.name);
                 if (renderer.name.Equals("Bulb", StringComparison.OrdinalIgnoreCase) &&
-                    Vector3.Distance(renderer.bounds.center, new Vector3(4.71f, 4.61f, 3.15f)) < 0.08f)
+                    Vector3.Distance(renderer.bounds.center, new Vector3(4.33f, 4.29f, 3.15f)) < 0.08f)
                     bedsideBulbAligned = true;
             }
             if (expected.Count != 0)
@@ -253,11 +259,17 @@ namespace PartyQuest.Editor
             if (fridge == null) throw new InvalidOperationException("Missing fridge.");
             foreach (string name in new[] { "SM_Door_Top", "SM_Door_Bottom" })
             {
-                var panel = (name == "SM_Door_Top" ? environment.parent : environment).Find(name)?.GetComponent<Renderer>();
+                var panel = environment.parent.Find(name)?.GetComponent<Renderer>();
                 if (panel == null || Vector3.Distance(fridge.bounds.ClosestPoint(panel.bounds.center),
                     panel.bounds.center) > 0.4f)
                     throw new InvalidOperationException("Fridge panel is detached: " + name);
             }
+            var upperFridgePanel = GetVertexBounds(environment.parent.Find("SM_Door_Top"));
+            var lowerFridgePanel = GetVertexBounds(environment.parent.Find("SM_Door_Bottom"));
+            if (upperFridgePanel.size.z > 0.3f ||
+                Mathf.Abs(upperFridgePanel.center.x - lowerFridgePanel.center.x) > 0.05f ||
+                Mathf.Abs(upperFridgePanel.min.y - lowerFridgePanel.max.y) > 0.02f)
+                throw new InvalidOperationException("Fridge panels are not aligned.");
             foreach (string name in new[] { "CabinetDoor_TopNarrow_L_LP", "CabinetDoor_TopNarrow_R_LP" })
             {
                 var panel = environment.parent.Find(name)?.GetComponent<Renderer>();
@@ -276,7 +288,7 @@ namespace PartyQuest.Editor
             {
                 if (!item.name.StartsWith("Pear_prefab", StringComparison.OrdinalIgnoreCase)) continue;
                 var renderer = item.GetComponent<Renderer>();
-                if (renderer == null || Vector3.Distance(renderer.bounds.center, new Vector3(2.47f, 1.35f, -4.64f)) > 0.25f)
+                if (renderer == null || Vector3.Distance(renderer.bounds.center, new Vector3(2.325f, 1.26f, -4.19f)) > 0.25f)
                     continue;
                 CheckCounterSupport(renderer);
                 pearFound = true;
@@ -592,6 +604,82 @@ namespace PartyQuest.Editor
             File.WriteAllBytes(Path.Combine(directory, name + ".jpg"), pixels.EncodeToJPG(90));
             Debug.Log("PartyQuest preview captured " + name);
             RenderTexture.active = previous;
+        }
+
+        private static void CheckWalkableFaces(Transform root)
+        {
+            int samples = 0;
+            foreach (var floor in root.GetComponentsInChildren<FloorSurface>())
+            {
+                var filter = floor.GetComponent<MeshFilter>();
+                var collider = floor.GetComponent<MeshCollider>();
+                if (filter == null || collider == null) continue;
+                var mesh = filter.sharedMesh;
+                var v = mesh.vertices;
+                var t = mesh.triangles;
+                int stride = Mathf.Max(1, t.Length / 3 / 150);
+                for (int i = 0; i + 2 < t.Length; i += stride * 3)
+                {
+                    var a = floor.transform.TransformPoint(v[t[i]]);
+                    var b = floor.transform.TransformPoint(v[t[i + 1]]);
+                    var c = floor.transform.TransformPoint(v[t[i + 2]]);
+                    var normal = Vector3.Cross(b - a, c - a);
+                    if (normal.sqrMagnitude < 1e-10f || Mathf.Abs(normal.normalized.y) < 0.8f) continue;
+                    var p = (a + b + c) / 3;
+                    if (!collider.Raycast(new Ray(p + Vector3.up * 0.08f, Vector3.down), out var hit, 0.16f) ||
+                        hit.normal.y < 0.7f)
+                        throw new InvalidOperationException("Missing upward floor collision on " + floor.name + " at " + p);
+                    samples++;
+                }
+            }
+            if (samples < 100) throw new InvalidOperationException("Too few floor collision samples.");
+            Debug.Log("PartyQuest walkable collision samples passed. Count " + samples);
+        }
+
+        private static void CheckOpenableObjects(Transform root)
+        {
+            var doors = root.GetComponentsInChildren<DoorHinge>();
+            if (doors.Length < 35) throw new InvalidOperationException("Missing source openable objects: " + doors.Length);
+            var axes = new[] { Vector3.right, Vector3.left, Vector3.forward, Vector3.back, Vector3.up, Vector3.down };
+            foreach (var door in doors)
+            {
+                var position = door.transform.localPosition;
+                var rotation = door.transform.localRotation;
+                bool reachable = false;
+                foreach (var collider in door.GetComponentsInChildren<Collider>())
+                {
+                    var bounds = collider.bounds;
+                    foreach (var axis in axes)
+                    {
+                        float distance = bounds.extents.magnitude + 0.3f;
+                        if (!collider.Raycast(new Ray(bounds.center + axis * distance, -axis), out var hit, distance * 2))
+                            continue;
+                        if (InteractionQueries.DoorAt(hit.point + hit.normal * 0.06f, -hit.normal) == door)
+                            reachable = true;
+                    }
+                }
+                if (!reachable) throw new InvalidOperationException("Openable object cannot be targeted: " + door.name);
+                door.Toggle();
+                door.Advance(1f);
+                bool moved = Vector3.Distance(position, door.transform.localPosition) > 0.02f ||
+                    Quaternion.Angle(rotation, door.transform.localRotation) > 5f;
+                if (!moved) throw new InvalidOperationException("Openable object did not move: " + door.name);
+                door.Toggle();
+                door.Advance(1f);
+                if (Vector3.Distance(position, door.transform.localPosition) > 0.001f ||
+                    Quaternion.Angle(rotation, door.transform.localRotation) > 0.1f)
+                    throw new InvalidOperationException("Openable object did not close: " + door.name);
+            }
+            Physics.SyncTransforms();
+            Debug.Log("PartyQuest source openable object checks passed. Count " + doors.Length);
+        }
+
+        private static Bounds GetVertexBounds(Transform transform)
+        {
+            var vertices = transform.GetComponent<MeshFilter>().sharedMesh.vertices;
+            var bounds = new Bounds(transform.TransformPoint(vertices[0]), Vector3.zero);
+            foreach (var vertex in vertices) bounds.Encapsulate(transform.TransformPoint(vertex));
+            return bounds;
         }
 
         private static void TraceKitchen(Camera camera)

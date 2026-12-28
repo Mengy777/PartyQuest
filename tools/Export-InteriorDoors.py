@@ -56,7 +56,6 @@ def append(data_path, path):
         vertices = (np.c_[raw, np.ones(len(raw))] @ transform.T)[:, :3]
         normals = raw_normals @ np.linalg.inv(transform[:3, :3])
         normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-8)
-        vertices[:, 1] += .32 if vertices[:, 1].mean() > 3 else .03
         uv = np.asarray(handler.m_UV0)[:, :2]
         uv2 = np.asarray(handler.m_UV1)[:, :2] if handler.m_UV1 else np.zeros_like(uv)
         points = np.column_stack((vertices, normals, uv, uv2)).astype("<f4")

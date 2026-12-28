@@ -77,8 +77,6 @@ def append(data, path):
             root = getattr(renderer, "m_StaticBatchRoot", None)
             if root and root.m_PathID:
                 transforms = original.chain(root.deref().read())
-            elif len(transforms) >= 2 and abs(transforms[-2][2][0] - 1.1) < 0.001:
-                transforms = transforms[-2:]
             else:
                 transforms = []
         mirrored = sum(1 for _, _, scale in transforms for x in scale if x < 0) % 2

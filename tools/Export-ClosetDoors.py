@@ -14,13 +14,6 @@ original = importlib.import_module("Export-GameMap")
 fmt = importlib.import_module("Trim-GroundFoliage")
 MAP = ROOT / "Assets/LocalGame/Resources/PartyQuestMap/house.bytes"
 PREFIXES = ("ClosetsDoor01_mesh", "ClosetsDoor02_mesh", "ClosetsDoor03_mesh")
-# Source skin anchors precede the centers of the corresponding wall openings.
-# Offsets were measured from horizontal intersections with the exported walls.
-OPENING_OFFSETS = (
-    (-.70, .32, 0), (.66, .32, 0), (.004, .32, -.07),
-    (.011, .32, -.22), (.40, .03, 0), (0, .32, 0),
-    (0, .03, 0), (.76, .32, 0), (.071, .32, -.071),
-)
 
 
 def world_matrix(transform):
@@ -73,7 +66,6 @@ def append(data_path, path):
         transform = world_matrix(renderer.m_Bones[anchor].deref().read()) @ bind
         vertices = (np.c_[raw, np.ones(len(raw))] @ transform.T)[:, :3]
         normals = raw_normals @ np.linalg.inv(transform[:3, :3])
-        vertices += OPENING_OFFSETS[len(records)]
         normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-8)
         uv = np.asarray(handler.m_UV0)[:, :2]
         uv2 = np.asarray(handler.m_UV1)[:, :2] if handler.m_UV1 else np.zeros_like(uv)

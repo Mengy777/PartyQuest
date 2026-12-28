@@ -37,6 +37,12 @@ EXTRA = (
     (1, r"lp_garagethreshold|airvent (?:artroom|diningroom|kitchen|laundryroom|livingroom|masterbathroom|masterbedroom|spareroom|study|downstairsguestbathroom|upstairsguestbathroom)"),
     (6, r"ashleysbed_mdl|diningcupboard|cookerhood|cookerstove|washer|trashcan|ac_cooler|acunit|electric_meter|electricmeter_glass|ventcover|lp_garagecabinets|lp_winerack|lp_easel|lp_paintstool|pouf(?:big|small)|soderhamn_pillows[1-6]|roundstand_lod0|whiteboard(?:stuffed)?|guitarmount|guitaracoustic_lod0|towelhanger0[12]|wallclock_modern_0001|hand_(?:hour|minute|second)|outlet|bulb|bulbs|shade|head[1-6]|spot[1-6]|cestialamp|donutlamp_prefab|horseshoelamp|lampoint"),
     (6, r"plate[a-f]_lod0|cup[a-f]_lod0|cup|pot|cuttingboard(?:_stand)?|apple_prefab|pear_prefab|banana_prefab|fruitbowl|canned0[1-5]food|cereal0?1box|cereal[12]|coffee01container|container01salt|bottle0[1-3]condiment|cracker01box|pastries01box|peanutbutter|jelly|sack01container|banningsoda01box|soap_lod0|shampoo_lod0|toothbrush_lod0|toothpaste_lod0|towel|pencilcase(?:_filled)?|pencil[a-z]|pen|ruler|notebook[a-c]|notebookstack_(?:small|big)|calculator|keyboard|laptopclosed_lod0|printer|remote"),
+    (6, r"(?:box(?:small[a-c]|big[a-c]|mid[a-c]|002)?|folded clothes|clothesbasket|hanger|clothesrail(?:02_short|_short|_long)|stickers|magnet[a-d]|marker[a-c]|dvd(?:set|_[d-f])|hallwaydresser|officechair|outsidearmchair|lawnchair[1-4]|garbagebin|mailbox|pingpongballstorage|peluches_cheeta_lod0|sneakers|blouse|hamburger_prefab|lp_pizza|lp_cactus_lod0|lp_flamingo_[ab]_lod0|mp3dock|balsam_lod0|credit card)"),
+    (6, r"(?:props_preBathroom_(?:mascara|eye_liner|face_powder|brush|make-up|cup[12]_glass|base)|shp_pre_(?:bug_spray_1024|ointment_1024|bandages_1024))"),
+    (6, r"(?:pm_party(?:lights_nail|light_plug|lights_cable|light_slider_base)|pm_spareroomlights(?:_bed)?|pm_treelights_original_prefab|buglamp(?:cable)?|lp_dirt_prefab|battery_prefab|lp_safe_door|escapehatch_prefab|escapehatch_lights|gazebo lights_backup)"),
+    (6, r"(?:crevicedecal_mdl|edgedecal_lp)"),
+    (6, r"(?:mg_solocup_lod0|boxbig|pocket_bottle|pingpongball|headphones|plug|nail[12]|lp_safe_base|pm_partylightslider_base)"),
+    (7, r"(?:concrete2|holefencegrass|pole)"),
     (6, r"lp_canvas_[ab]"),
     (6, r"owlpic|birchpic|neontext|pre_dec_painting_(?:01|13)|lp_neonsign_lod0"),
     (6, r"kitcken_accessory_[12]|knife(?:[12])?_lp"),
@@ -108,7 +114,8 @@ def export_scene(data: Path, output: Path, scene_dir: Path, original):
         if key not in active_cache:
             parent = ptr.deref().read()
             go = parent.m_GameObject.deref().read()
-            active_cache[key] = bool(go.m_IsActive) and active(parent)
+            excluded = re.search(r"player|character|(?:^|[_ ])npc(?:$|[_ ])|^dressed(?: |$)", go.m_Name or "", re.I)
+            active_cache[key] = bool(go.m_IsActive) and not excluded and active(parent)
         return active_cache[key]
 
     def mesh_data(obj):
@@ -144,6 +151,11 @@ def export_scene(data: Path, output: Path, scene_dir: Path, original):
                 transform_part = next((p for p in original.parts(go) if p.type.name == "Transform"), None)
                 if transform_part and under_object(transform_part.read(), "dryer"):
                     category = 6
+            if category is None and name.lower() == "glass":
+                transform_part = next((p for p in original.parts(go) if p.type.name == "Transform"), None)
+                if transform_part and any(under_object(transform_part.read(), parent)
+                    for parent in ("interior", "frontdoor_door", "wallclock_modern_0001")):
+                    category = 4
             if category is None and name.lower() == "screen":
                 transform_part = next((p for p in original.parts(go) if p.type.name == "Transform"), None)
                 if transform_part and any(under_object(transform_part.read(), parent)
@@ -187,9 +199,6 @@ def export_scene(data: Path, output: Path, scene_dir: Path, original):
                     batch_root = getattr(renderer, "m_StaticBatchRoot", None)
                     if batch_root and batch_root.m_PathID:
                         transforms = original.chain(batch_root.deref().read())
-                    elif len(transforms) >= 2 and abs(transforms[-2][2][0] - 1.1) < 0.001:
-                        # The house root is scaled after its static batches were built.
-                        transforms = transforms[-2:]
                     else:
                         # Other rootless static batches already use scene coordinates.
                         transforms = []
@@ -204,9 +213,12 @@ def export_scene(data: Path, output: Path, scene_dir: Path, original):
                 normals = handler.m_Normals
                 uv = handler.m_UV0
                 uv2 = handler.m_UV1
-                has_normals = bool(normals) and len(normals) == len(handler.m_Vertices)
-                has_uv = bool(uv) and len(uv) == len(handler.m_Vertices)
-                has_uv2 = bool(uv2) and len(uv2) == len(handler.m_Vertices)
+                has_normals = bool(normals) and len(normals) == len(handler.m_Vertices) and all(
+                    math.isfinite(float(x)) for i in used for x in normals[i][:3])
+                has_uv = bool(uv) and len(uv) == len(handler.m_Vertices) and all(
+                    math.isfinite(float(x)) for i in used for x in uv[i][:2])
+                has_uv2 = bool(uv2) and len(uv2) == len(handler.m_Vertices) and all(
+                    math.isfinite(float(x)) for i in used for x in uv2[i][:2])
                 light = int(getattr(renderer, "m_LightmapIndex", 65535))
                 if not has_uv2 or not 0 <= light < len(settings.m_Lightmaps):
                     light = -1

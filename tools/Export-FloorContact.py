@@ -30,7 +30,7 @@ def bake(path, output):
             length, = unpack("H")
             name = stream.read(length).decode("utf8")
             category, _, _, _, _, _, vertices, submeshes = unpack("BB3fhIH")
-            if category == 6:
+            if category == 6 and not name.lower().startswith(("crevicedecal", "edgedecal")):
                 points = np.frombuffer(stream.read(vertices * 40), dtype="<f4").reshape(-1, 10)[:, :3]
             else:
                 stream.seek(vertices * 40, 1)
@@ -46,20 +46,20 @@ def bake(path, output):
                 continue
             low, high = points.min(axis=0), points.max(axis=0)
             if name.startswith("BedsideTable_"):
-                low[1] = 3.47
+                low[1] = 3.157
             if high[0] < X_MIN or low[0] > X_MAX or high[2] < Z_MIN or low[2] > Z_MAX:
                 continue
             center = (low + high) * 0.5
             garage = center[0] < -1.53 and center[2] > -1.65
-            levels = (0.05 if garage else 0.24, 3.47)
+            levels = (0.05 if garage else 0.22, 3.157)
             faces = points[np.concatenate(triangles)]
             for floor, level in enumerate(levels):
-                if not level - 0.16 <= low[1] <= level + 0.4 or high[1] < level + 0.15:
+                if not level - 0.16 <= low[1] <= level + 0.12 or high[1] < level + 0.15:
                     continue
                 count += 1
                 heights = faces[:, :, 1].mean(axis=1) - level
                 bins = np.where(heights < 0.35, 0, np.where(heights < 0.9, 1, 2))
-                valid = (heights >= -0.10) & (heights <= 1.8)
+                valid = (heights >= -0.10) & (heights <= 0.18)
                 px = (faces[:, :, 0] - X_MIN) * (WIDTH - 1) / (X_MAX - X_MIN)
                 py = (Z_MAX - faces[:, :, 2]) * (HEIGHT - 1) / (Z_MAX - Z_MIN)
                 for index in np.flatnonzero(valid):

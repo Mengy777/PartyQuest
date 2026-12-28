@@ -34,7 +34,7 @@ Shader "PartyQuest/NightSky"
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
                 float3 d = normalize(i.dir);
-                float3 sky = lerp(float3(0.025, 0.045, 0.085), float3(0.003, 0.007, 0.025),
+                float3 sky = lerp(float3(0.0025, 0.0045, 0.010), float3(0.0004, 0.0010, 0.003),
                                   smoothstep(0.0, 0.8, abs(d.y)));
                 float2 uv = float2(atan2(d.z, d.x) * 0.15915494 + 0.5, asin(clamp(d.y, -1, 1)) * 0.31830989 + 0.5);
                 float2 grid = uv * float2(900, 450);
@@ -47,7 +47,7 @@ Shader "PartyQuest/NightSky"
                 sky += star * float3(0.65, 0.77, 1.0);
                 float3 moonDir = normalize(float3(-0.5, 0.38, 0.77));
                 float moonDistance = length(d - moonDir);
-                sky += pow(saturate(dot(d, moonDir)), 350) * float3(0.06, 0.08, 0.12);
+                sky += pow(saturate(dot(d, moonDir)), 350) * float3(0.008, 0.012, 0.02);
                 sky += (1 - smoothstep(0.024, 0.026, moonDistance)) * float3(0.75, 0.82, 0.95);
                 return float4(sky, 1);
             }

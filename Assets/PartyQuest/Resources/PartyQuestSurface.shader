@@ -209,15 +209,17 @@ Shader "PartyQuest/Surface"
                 if (_HasEmissionMap > 0.5)
                     emission *= tex2D(_EmissionMap, uvTransform(i.uv.xy, _EmissionST)).rgb;
                 emission = 1 - exp(-max(emission, 0) * 0.01);
-                float3 nightTint = lerp(float3(1, 1, 1), float3(0.68, 0.78, 1.0), _NightOutside);
-                float3 lit = diffuse * lerp(0.24, 0.20, _NightOutside)
+                // The inner faces of the house shell retain the room lighting.
+                float nightOutside = _NightOutside * (1 - step(0.5, _InteriorShell) * (face < 0 ? 1 : 0));
+                float3 nightTint = lerp(float3(1, 1, 1), float3(0.62, 0.73, 1.0), nightOutside);
+                float3 lit = diffuse * lerp(0.24, 0.012, nightOutside)
                     * _SurfaceExposure * _SurfaceTint.rgb * nightTint + emission;
                 if (_LaundryPlaster > 0.5)
                 {
                     float3 p = i.worldPosition;
                     float area = (1 - smoothstep(0.06, 0.16, abs(p.x - 3.94)))
                         * smoothstep(-4.1, -3.9, p.z) * (1 - smoothstep(-2.4, -2.2, p.z))
-                        * smoothstep(3.4, 3.6, p.y);
+                        * smoothstep(3.1, 3.3, p.y);
                     float textureDetail = 0.9 + 0.1 * saturate(baseColor.b);
                     lit = lerp(lit, float3(0.10, 0.065, 0.038) * textureDetail, area);
                 }
@@ -225,7 +227,7 @@ Shader "PartyQuest/Surface"
                 {
                     float2 uv = (i.worldPosition.xz - float2(-10, -7)) / float2(20, 13);
                     float inside = step(0, uv.x) * step(uv.x, 1) * step(0, uv.y) * step(uv.y, 1);
-                    float level = i.worldPosition.y > 2 ? 3.47 : 0.24;
+                    float level = i.worldPosition.y > 2 ? 3.157 : 0.22;
                     if (i.worldPosition.y < 2 && i.worldPosition.x < -1.53 && i.worldPosition.z > -1.65)
                         level = 0.05;
                     float contact = i.worldPosition.y > 2 ? tex2D(_FloorContactUpper, uv).r : tex2D(_FloorContactLower, uv).r;
@@ -248,8 +250,8 @@ Shader "PartyQuest/Surface"
                     float house = smoothstep(-9.1, -8.8, i.worldPosition.x) * (1 - smoothstep(9.5, 9.8, i.worldPosition.x))
                         * smoothstep(-5.2, -4.9, i.worldPosition.z) * (1 - smoothstep(4.6, 4.9, i.worldPosition.z));
                     float ground = (1 - smoothstep(0.1, 0.4, i.worldPosition.y)) * saturate(n.y);
-                    lit += baseColor.rgb * field * inField * (1 - house * ground) * _SurfaceExposure
-                        * (0.35 + 0.65 * saturate(n.y)) * 0.22;
+                    lit += baseColor.rgb * field * inField * (1 - house * ground) * _SurfaceExposure * nightOutside
+                        * (0.35 + 0.65 * saturate(n.y)) * 0.08;
                 }
                 float3 result = filmic(lit);
                 if (useReflection)
@@ -259,6 +261,7 @@ Shader "PartyQuest/Surface"
                     float3 fresnel = f0 + (1 - f0) * pow(1 - facing, 5);
                     float3 reflected = texCUBElod(_ReflectionProbe,
                         float4(reflect(-view, n), (1 - saturate(smoothness)) * 6)).rgb;
+                    reflected *= lerp(1, 0.16, nightOutside);
                     float3 weight = fresnel * lerp(0.25, 1, saturate(smoothness));
                     // Keep the diffuse texture visible on opaque dielectrics at
                     // grazing angles when sampling the low-resolution probes.

@@ -124,15 +124,17 @@ namespace PartyQuest
             slideOffset = offset;
         }
         public void Toggle() { open = !open; }
-        private void Update()
+        private void Update() => Advance(Time.deltaTime);
+
+        public void Advance(float deltaTime)
         {
             if (sliding)
             {
-                slideAmount = Mathf.MoveTowards(slideAmount, open ? 1f : 0f, Time.deltaTime * 1.5f);
+                slideAmount = Mathf.MoveTowards(slideAmount, open ? 1f : 0f, deltaTime * 1.5f);
                 transform.localPosition = closedPosition + slideOffset * slideAmount;
                 return;
             }
-            angle = Mathf.MoveTowards(angle, open ? 95f * direction : 0f, 120f * Time.deltaTime);
+            angle = Mathf.MoveTowards(angle, open ? 95f * direction : 0f, 120f * deltaTime);
             transform.localRotation = Quaternion.Euler(0, closedRotation + angle, 0);
         }
     }

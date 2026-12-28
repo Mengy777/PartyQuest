@@ -24,7 +24,7 @@ def align(path):
     center = (frame_points.min(0) + frame_points.max(0)) * .5
     old = (image_points[:, :3].min(0) + image_points[:, :3].max(0)) * .5
     desired = center.copy()
-    desired[0] = frame_points[:, 0].min() - .012
+    desired[0] = frame_points[:, 0].min() - .002
     shift = desired - old
     image_points[:, :3] += shift
     pivot = np.array(struct.unpack_from("<3f", data, image[3] + 2)) + shift

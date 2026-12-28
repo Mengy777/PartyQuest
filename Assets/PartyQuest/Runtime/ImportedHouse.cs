@@ -31,6 +31,7 @@ namespace PartyQuest
                 var staticRoot = new GameObject("Static environment");
                 staticRoot.transform.SetParent(root.transform, false);
                 GameObject frontDoorObject = null;
+                GameObject microwaveDoor = null;
                 Bounds? frontFrame = null, slideFrame = null;
                 GameObject slideLeft = null, slideRight = null, glassLeft = null, glassRight = null;
                 using (var reader = new BinaryReader(new MemoryStream(asset.bytes), Encoding.UTF8))
@@ -57,6 +58,17 @@ namespace PartyQuest
                         bool cabinetPanel = category == 5 &&
                             (name.Equals("CabinetDoor_TopNarrow_L_LP", StringComparison.OrdinalIgnoreCase) ||
                              name.Equals("CabinetDoor_TopNarrow_R_LP", StringComparison.OrdinalIgnoreCase));
+                        bool diningDoor = category == 5 && name.StartsWith("DiningCabinetDoor_", StringComparison.Ordinal);
+                        bool diningDrawer = category == 5 && name.StartsWith("DiningDeskDrawer_", StringComparison.Ordinal);
+                        bool sourceDoor = category == 5 && (name.StartsWith("OpenableDoor_", StringComparison.Ordinal) ||
+                            name.StartsWith("SourceKitchenDoor_", StringComparison.Ordinal));
+                        bool fridgeLower = category == 5 && name.Equals("SM_Door_Bottom", StringComparison.OrdinalIgnoreCase);
+                        bool sourceDrawer = category == 5 && (name.StartsWith("OpenableBedside_", StringComparison.Ordinal) ||
+                            name.StartsWith("OpenableStudyDrawer_", StringComparison.Ordinal));
+                        bool microwaveDoorPart = name.StartsWith("MicrowavePanel_", StringComparison.Ordinal);
+                        bool applianceDoor = category == 6 && (name == "D_Door" || name == "LP_Safe_Door");
+                        bool pivoted = door || fridgePanel || cabinetPanel || diningDoor || diningDrawer || sourceDoor ||
+                            fridgeLower || sourceDrawer || microwaveDoorPart || applianceDoor;
                         bool movable = category == 6 && CanPickUp(name);
                         var vertices = new Vector3[(int)vertexCount];
                         var normals = new Vector3[(int)vertexCount];
@@ -66,7 +78,7 @@ namespace PartyQuest
                         for (int i = 0; i < vertices.Length; i++)
                         {
                             var v = ReadVector(reader);
-                            if (door || fridgePanel || cabinetPanel) v -= pivot;
+                            if (pivoted) v -= pivot;
                             vertices[i] = v;
                             normals[i] = ReadVector(reader);
                             uv[i] = new Vector2(reader.ReadSingle(), reader.ReadSingle());
@@ -100,46 +112,48 @@ namespace PartyQuest
                                 indices[i] = (int)index;
                             }
                             mesh.SetTriangles(indices, s, false);
-                            var center = bounds.center + (door ? pivot : Vector3.zero);
+                            var center = bounds.center + (pivoted ? pivot : Vector3.zero);
                             bool exterior = category == 7 || Mathf.Abs(center.x) > 10f || Mathf.Abs(center.z) > 6f;
                             bool exteriorShell = name.Equals("House_exterior_LOD0", StringComparison.OrdinalIgnoreCase);
-                            materials[s] = appearance.Get(material, light, exterior, exteriorShell);
+                            materials[s] = appearance.Get(material, light, exterior || exteriorShell, exteriorShell);
                         }
                         if (!hasNormals) mesh.RecalculateNormals();
                         mesh.RecalculateTangents();
                         mesh.RecalculateBounds();
                         var obj = new GameObject(name);
-                        obj.transform.SetParent(door || movable || fridgePanel || cabinetPanel ? root.transform : staticRoot.transform, false);
-                        if (door) obj.transform.localPosition = pivot;
+                        if (microwaveDoorPart)
+                        {
+                            if (microwaveDoor == null)
+                            {
+                                microwaveDoor = new GameObject("Microwave door");
+                                microwaveDoor.transform.SetParent(root.transform, false);
+                                microwaveDoor.transform.localPosition = pivot;
+                                microwaveDoor.AddComponent<DoorHinge>().SetDirection(-1f);
+                            }
+                            obj.transform.SetParent(microwaveDoor.transform, false);
+                        }
+                        else
+                        {
+                            obj.transform.SetParent(pivoted || movable ? root.transform : staticRoot.transform, false);
+                            if (pivoted) obj.transform.localPosition = pivot;
+                        }
                         if (fridgePanel)
                         {
                             obj.transform.localPosition = pivot;
-                            obj.transform.localRotation = Quaternion.Euler(0, 90, 0);
+                            // Align the source upper panel with the closed lower panel.
+                            obj.transform.localRotation = Quaternion.Euler(0, 108, 0);
                         }
                         if (cabinetPanel)
                         {
-                            // The closed pair covers the left bay of the upper cabinet.
-                            obj.transform.localPosition = pivot + new Vector3(0.325f, 0.22f, -0.42f);
+                            obj.transform.localPosition = pivot;
                             obj.transform.localRotation = Quaternion.Euler(0,
                                 name.IndexOf("_L_", StringComparison.OrdinalIgnoreCase) >= 0 ? -90 : 90, 0);
                         }
                         if (movable) obj.transform.localPosition = objectCenter;
-                        if (IsMicrowavePart(name))
-                        {
-                            // The source appliance is stored forward of the counter.
-                            // Move the complete assembly together onto its surface.
-                            obj.transform.localPosition += new Vector3(0.15f, 0.12f, -0.45f);
-                        }
-                        if (IsKnifeBlockPart(name))
-                            obj.transform.localPosition += new Vector3(0.32f, 0.12f, -0.45f);
-                        if (category == 6 && IsUpperKitchenContent(name, bounds))
-                            obj.transform.localPosition += new Vector3(0f, 0.22f, -0.42f);
-                        if (category == 6 && IsLooseCounterFruit(name, bounds))
-                            obj.transform.localPosition += new Vector3(0.15f, 0.12f, -0.45f);
                         obj.AddComponent<MeshFilter>().sharedMesh = mesh;
                         var renderer = obj.AddComponent<MeshRenderer>();
                         renderer.sharedMaterials = materials;
-                        var surfaceCenter = bounds.center + (door || fridgePanel || cabinetPanel ? pivot : Vector3.zero);
+                        var surfaceCenter = bounds.center + (pivoted ? pivot : Vector3.zero);
                         bool indoorSurface = category != 7 && Mathf.Abs(surfaceCenter.x) <= 10f &&
                             Mathf.Abs(surfaceCenter.z) <= 6f;
                         if (indoorSurface)
@@ -151,6 +165,7 @@ namespace PartyQuest
                                 category == 6 ? 0.65f : 0.80f;
                             var properties = new MaterialPropertyBlock();
                             bool microwavePart = IsMicrowavePart(name);
+                            if (diningDoor || diningDrawer) exposure = 1.05f;
                             if (cabinetPanel) exposure = 2.2f;
                             if (microwavePart) exposure = 2.4f;
                             bool bedsideTable = name.StartsWith("BedsideTable_", StringComparison.Ordinal);
@@ -167,6 +182,8 @@ namespace PartyQuest
                             }
                             if (category == 1 || category == 3)
                                 properties.SetVector("_SurfaceTint", new Vector4(0.90f, 0.94f, 1.25f, 1f));
+                            else if (diningDoor || diningDrawer)
+                                properties.SetVector("_SurfaceTint", new Vector4(1.35f, 0.94f, 0.65f, 1f));
                             else if (cabinetPanel || microwavePart || bedsideTable)
                                 properties.SetVector("_SurfaceTint", new Vector4(1.12f, 0.99f, 0.83f, 1f));
                             else if (name.Equals("LP_WineRack", StringComparison.OrdinalIgnoreCase))
@@ -197,14 +214,15 @@ namespace PartyQuest
                             body.isKinematic = true;
                             obj.AddComponent<Grabbable>();
                         }
-                        else if (category == 6)
+                        else if (category == 6 && !microwaveDoorPart && !applianceDoor)
                         {
                             if (FurnitureNeedsCollision(name))
                             {
                                 // Combined furniture can surround an entire walkable space.
                                 // Use its actual surfaces so the open areas stay traversable.
-                                var collider = obj.AddComponent<MeshCollider>();
-                                collider.sharedMesh = mesh;
+                                var size = mesh.bounds.size;
+                                bool thin = Mathf.Min(size.x, Mathf.Min(size.y, size.z)) < 0.12f;
+                                SceneCollision.Add(obj, mesh, materials, category, lifetime, thin);
                             }
                         }
                         else if (name.Equals("House_exterior_LOD0", StringComparison.OrdinalIgnoreCase))
@@ -214,8 +232,9 @@ namespace PartyQuest
                         else if (category != 7 || name.Equals("LP_Gazebo", StringComparison.OrdinalIgnoreCase) ||
                             name.Equals("mHEP_HotTub", StringComparison.OrdinalIgnoreCase))
                         {
-                            var collider = obj.AddComponent<MeshCollider>();
-                            collider.sharedMesh = mesh;
+                            SceneCollision.Add(obj, mesh, materials, category, lifetime,
+                                category == 0 || category == 1 || category == 2 || category == 3 ||
+                                category == 4 || category == 5);
                             if (name.Equals("LP_Gazebo", StringComparison.OrdinalIgnoreCase))
                                 AddGazeboEntry(obj, mesh.bounds, lifetime);
                             if (name.Equals("mHEP_HotTub", StringComparison.OrdinalIgnoreCase))
@@ -227,12 +246,29 @@ namespace PartyQuest
                             var hinge = obj.AddComponent<DoorHinge>();
                             if (name.EndsWith("_R", StringComparison.OrdinalIgnoreCase)) hinge.SetDirection(-1f);
                         }
+                        if (diningDoor)
+                        {
+                            var hinge = obj.AddComponent<DoorHinge>();
+                            hinge.SetDirection(name.EndsWith("_L", StringComparison.Ordinal) ? 1f : -1f);
+                        }
+                        if (diningDrawer)
+                            obj.AddComponent<DoorHinge>().SetSlide(Vector3.forward * 0.38f);
+                        if (sourceDrawer)
+                            obj.AddComponent<DoorHinge>().SetSlide(name.StartsWith("OpenableBedside_", StringComparison.Ordinal)
+                                ? Vector3.right * 0.25f : Vector3.left * 0.38f);
+                        if (sourceDoor || fridgeLower || applianceDoor)
+                        {
+                            var hinge = obj.AddComponent<DoorHinge>();
+                            bool positive = name.EndsWith("_Pos", StringComparison.Ordinal) ||
+                                name.StartsWith("SourceKitchenDoor_L_", StringComparison.Ordinal);
+                            hinge.SetDirection(positive ? 1f : -1f);
+                        }
                         if (fridgePanel || cabinetPanel)
                         {
                             // These source panels have a hinge pivot and are closed by the rotations above.
                             var hinge = obj.AddComponent<DoorHinge>();
                             bool left = cabinetPanel && name.IndexOf("_L_", StringComparison.OrdinalIgnoreCase) >= 0;
-                            hinge.SetClosedRotation(left ? -90f : 90f);
+                            hinge.SetClosedRotation(fridgePanel ? 108f : left ? -90f : 90f);
                             hinge.SetDirection(left ? 1f : -1f);
                         }
                     }

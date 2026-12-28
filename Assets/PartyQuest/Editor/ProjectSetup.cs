@@ -46,7 +46,7 @@ namespace PartyQuest.Editor
             PlayerSettings.companyName = "PartyQuest";
             PlayerSettings.productName = "PartyQuest";
             PlayerSettings.bundleVersion = "PartyQuest";
-            PlayerSettings.Android.bundleVersionCode = 7;
+            PlayerSettings.Android.bundleVersionCode = 9;
             PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "org.partyquest.vr");
             PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;

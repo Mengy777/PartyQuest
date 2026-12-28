@@ -77,6 +77,8 @@ def validate(path):
     expected_details = {
         "pillow2": 4, "candlebig_lod0": 3, "candlesmall_lod0": 4,
         "picture01_": 6, "picture02_": 6, "photoframe": 9,
+        "diningcabinetdoor_": 4, "diningdeskdrawer_": 2, "diningbottle_": 6,
+        "diningfrankchair": 1, "sourcedoorframe_": 18, "openabledoor_": 25,
     }
     for prefix, minimum in expected_details.items():
         actual = sum(value for name, value in names.items() if name.startswith(prefix))
