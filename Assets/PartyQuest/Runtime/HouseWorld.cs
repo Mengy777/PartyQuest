@@ -179,17 +179,23 @@ namespace PartyQuest
         private ConfigurableJoint primaryJoint, secondaryJoint;
         private Vector3 primaryStart, secondaryStart;
         private float primaryTime, secondaryTime;
-        private void Awake()
+        private bool initialized;
+        private void Awake() => Initialize();
+
+        private void Initialize()
         {
+            if (initialized) return;
             body = GetComponent<Rigidbody>();
             itemShapes = GetComponentsInChildren<Collider>(true);
             originalLayer = gameObject.layer;
             homePosition = transform.position;
             homeRotation = transform.rotation;
+            initialized = true;
         }
 
         public void AttachTo(Transform container)
         {
+            Initialize();
             transform.SetParent(container, true);
             homeParent = container;
             homeLocalPosition = transform.localPosition;

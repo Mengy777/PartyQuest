@@ -157,6 +157,85 @@ namespace PartyQuest.Editor
             }
         }
 
+        [MenuItem("PartyQuest/Export individual character previews")]
+        public static void CaptureIndividuals()
+        {
+            const int width = 640, height = 900;
+            string directory = Path.GetFullPath("References/CharacterReview");
+            Directory.CreateDirectory(directory);
+            var root = new GameObject("Character preview");
+            var cameraObject = new GameObject("Preview camera");
+            var lightObject = new GameObject("Preview lighting");
+            var camera = cameraObject.AddComponent<Camera>();
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = new Color(.24f, .27f, .30f);
+            camera.cullingMask = 1 << 30;
+            camera.fieldOfView = 32;
+            camera.nearClipPlane = .05f;
+            camera.aspect = (float)width / height;
+            var light = lightObject.AddComponent<Light>();
+            light.type = LightType.Directional;
+            light.intensity = 1.2f;
+            lightObject.transform.rotation = Quaternion.Euler(30, -25, 0);
+            var target = new RenderTexture(width, height, 24);
+            var pixels = new Texture2D(width, height, TextureFormat.RGB24, false);
+            var sheet = new Texture2D(width * 2, height, TextureFormat.RGB24, false);
+            var library = root.AddComponent<CharacterLibrary>();
+            library.Initialize(false);
+            var previous = RenderTexture.active;
+            try
+            {
+                var names = Resources.Load<TextAsset>("PartyQuestCharacters/roster").text
+                    .Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
+                foreach (string name in names)
+                {
+                    var rig = library.Create(name, root.transform, false);
+                    if (rig == null) throw new InvalidOperationException("Missing " + name);
+                    rig.Stand();
+                    foreach (var part in rig.GetComponentsInChildren<Transform>(true))
+                        part.gameObject.layer = 30;
+                    camera.targetTexture = target;
+                    for (int view = 0; view < 2; view++)
+                    {
+                        float angle = (view == 0 ? 0 : 35) * Mathf.Deg2Rad;
+                        var focus = new Vector3(0, .92f, 0);
+                        camera.transform.position = focus + new Vector3(Mathf.Sin(angle) * 3.9f, .08f,
+                            Mathf.Cos(angle) * 3.9f);
+                        camera.transform.rotation = Quaternion.LookRotation(focus - camera.transform.position);
+                        camera.Render();
+                        RenderTexture.active = target;
+                        pixels.ReadPixels(new Rect(0, 0, width, height), 0, 0);
+                        pixels.Apply();
+                        sheet.SetPixels(view * width, 0, width, height, pixels.GetPixels());
+                    }
+                    sheet.Apply();
+                    File.WriteAllBytes(Path.Combine(directory, name + ".png"), sheet.EncodeToPNG());
+                    UnityEngine.Object.DestroyImmediate(rig.gameObject);
+                }
+                Debug.Log("PartyQuest individual character previews exported: " + names.Length);
+            }
+            finally
+            {
+                camera.targetTexture = null;
+                RenderTexture.active = previous;
+                UnityEngine.Object.DestroyImmediate(target);
+                UnityEngine.Object.DestroyImmediate(pixels);
+                UnityEngine.Object.DestroyImmediate(sheet);
+                UnityEngine.Object.DestroyImmediate(root);
+                UnityEngine.Object.DestroyImmediate(cameraObject);
+                UnityEngine.Object.DestroyImmediate(lightObject);
+            }
+        }
+
+        public static void ReviewInteractiveUpdate()
+        {
+            Run();
+            InteractionChecks.Run();
+            InteractionChecks.ReviewHousePickups();
+            CaptureIndividuals();
+            Debug.Log("PartyQuest interactive update review completed.");
+        }
+
         public static void CaptureDetails()
         {
             var root = new GameObject("Character detail review");
@@ -222,6 +301,19 @@ namespace PartyQuest.Editor
                         if (vertex.y < 0.6f && vertex.x > 0.025f) rightLeg = true;
                     }
                     if (!leftLeg || !rightLeg) throw new InvalidOperationException("Missing lower leg geometry: " + name);
+                    if (skinBody != null)
+                    {
+                        var mesh = skinBody.sharedMesh;
+                        var vertices = mesh.vertices;
+                        var triangles = mesh.triangles;
+                        for (int i = 0; i < triangles.Length; i += 3)
+                        {
+                            var center = (vertices[triangles[i]] + vertices[triangles[i + 1]] +
+                                vertices[triangles[i + 2]]) / 3f;
+                            if (center.y > .74f && center.y < 1.20f && Mathf.Abs(center.x) < .25f)
+                                throw new InvalidOperationException("Clothing coverage failed: " + name);
+                        }
+                    }
                     var bounds = new Bounds();
                     bool initialized = false;
                     foreach (var skin in skins)

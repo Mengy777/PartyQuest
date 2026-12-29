@@ -189,14 +189,19 @@ namespace PartyQuest
                             int material = reader.ReadInt32(), indexCount = reader.ReadInt32();
                             var indices = new int[indexCount];
                             for (int j = 0; j < indexCount; j++) indices[j] = reader.ReadInt32();
-                            if (firstPerson && (partName == "Skin" || partName == "Shirt"))
+                            // Every exported outfit is complete. Keep the underlying
+                            // body surface out of the clothing at the hips.
+                            bool coverPelvis = partName == "Skin";
+                            if (coverPelvis || (firstPerson && (partName == "Skin" || partName == "Shirt")))
                             {
-                                // Keep the camera outside the avatar's neck surface.
                                 var visible = new List<int>(indices.Length);
                                 for (int j = 0; j < indices.Length; j += 3)
                                 {
                                     var center = (v[indices[j]] + v[indices[j + 1]] + v[indices[j + 2]]) / 3f;
-                                    if (center.y > 1.42f && Vector3.Distance(center,
+                                    if (coverPelvis && center.y > 0.74f && center.y < 1.20f &&
+                                        Mathf.Abs(center.x) < 0.25f) continue;
+                                    // Keep the camera outside the avatar's neck surface.
+                                    if (firstPerson && center.y > 1.42f && Vector3.Distance(center,
                                         new Vector3(0, 1.685f, 0.055f)) < 0.20f) continue;
                                     visible.Add(indices[j]); visible.Add(indices[j + 1]); visible.Add(indices[j + 2]);
                                 }

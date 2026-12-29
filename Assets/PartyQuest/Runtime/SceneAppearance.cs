@@ -236,12 +236,19 @@ namespace PartyQuest
             return material;
         }
 
+        internal static void DestroyResource(UnityEngine.Object obj)
+        {
+            if (obj == null) return;
+            if (Application.isPlaying) UnityEngine.Object.Destroy(obj);
+            else UnityEngine.Object.DestroyImmediate(obj);
+        }
+
         public void Dispose()
         {
-            if (interiorBacking != null) UnityEngine.Object.Destroy(interiorBacking);
+            DestroyResource(interiorBacking);
             interiorBacking = null;
-            foreach (var material in materials.Values) if (material != null) UnityEngine.Object.Destroy(material);
-            foreach (var texture in lights.Values) if (texture != null) UnityEngine.Object.Destroy(texture);
+            foreach (var material in materials.Values) DestroyResource(material);
+            foreach (var texture in lights.Values) DestroyResource(texture);
             materials.Clear();
             lights.Clear();
         }
@@ -251,10 +258,14 @@ namespace PartyQuest
     {
         internal SceneAppearance appearance;
         internal readonly List<Mesh> meshes = new List<Mesh>();
-        private void OnDestroy()
+        internal void Release()
         {
             appearance?.Dispose();
-            foreach (var mesh in meshes) if (mesh != null) UnityEngine.Object.Destroy(mesh);
+            appearance = null;
+            foreach (var mesh in meshes) SceneAppearance.DestroyResource(mesh);
+            meshes.Clear();
         }
+
+        private void OnDestroy() => Release();
     }
 }

@@ -6,6 +6,29 @@ namespace PartyQuest.Editor
 {
     public static class InteractionChecks
     {
+        public static void ReviewHousePickups()
+        {
+            var root = new GameObject("House pickup review");
+            try
+            {
+                Require(ImportedHouse.TryCreate(root.transform, out _, out _, false), "House loads");
+                var items = root.GetComponentsInChildren<Grabbable>(true);
+                Require(items.Length >= 250, "Broad household pickup coverage");
+                foreach (var item in items)
+                    Require(item.GetComponent<Rigidbody>() != null && item.GetComponent<Collider>() != null,
+                        "Pickup physics: " + item.name);
+                foreach (string prefix in new[] { "Book", "Vase", "Remote", "DiningFrankChair", "Canned" })
+                    Require(Array.Exists(items, item => item.name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)),
+                        "Missing house pickup: " + prefix);
+                Debug.Log("PartyQuest house pickup objects verified: " + items.Length);
+            }
+            finally
+            {
+                ImportedHouse.ReleasePreviewResources(root.transform);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
         [MenuItem("PartyQuest/Check interactions")]
         public static void Run()
         {
@@ -13,6 +36,17 @@ namespace PartyQuest.Editor
             root.transform.position = new Vector3(1000, 0, 1000);
             try
             {
+                var small = new Bounds(Vector3.zero, Vector3.one * 0.15f);
+                Require(ImportedHouse.CanPickUp("BookA", small) &&
+                    ImportedHouse.CanPickUp("VaseF_LOD0", small) &&
+                    ImportedHouse.CanPickUp("Remote", small) &&
+                    ImportedHouse.CanPickUp("DiningBottle_Liquor_Rum", small), "Portable household items");
+                Require(!ImportedHouse.CanPickUp("DiningBottle_Liquor_Rum_Liquid", small) &&
+                    !ImportedHouse.CanPickUp("Outlet", small) &&
+                    !ImportedHouse.CanPickUp("BookA", new Bounds(Vector3.zero, Vector3.one * 3)),
+                    "Fixed, attached and oversized objects");
+                Require(ImportedHouse.CanPickUp("DiningFrankChair",
+                    new Bounds(Vector3.zero, new Vector3(.6f, 1.1f, .6f))), "Portable chair");
                 var floor = Cube(root.transform, "Floor", new Vector3(0, -0.1f, 0), new Vector3(8, 0.2f, 8));
                 floor.AddComponent<FloorSurface>();
                 var doorObject = Cube(root.transform, "Door", new Vector3(0, 1, 2), new Vector3(1, 2, 0.12f));

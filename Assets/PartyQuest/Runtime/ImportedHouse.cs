@@ -35,6 +35,8 @@ namespace PartyQuest
                 Vector3 frontDoorSourcePivot = Vector3.zero;
                 GameObject microwaveDoor = null;
                 var drawerProps = new List<GameObject>();
+                var pickupAttachments = new List<GameObject>();
+                var pickupRoots = new List<GameObject>();
                 Bounds? frontFrame = null, slideFrame = null;
                 GameObject slideLeft = null, slideRight = null, glassLeft = null, glassRight = null;
                 using (var reader = new BinaryReader(new MemoryStream(asset.bytes), Encoding.UTF8))
@@ -72,7 +74,6 @@ namespace PartyQuest
                         bool applianceDoor = category == 6 && (name == "D_Door" || name == "LP_Safe_Door");
                         bool pivoted = door || fridgePanel || cabinetPanel || diningDoor || diningDrawer || sourceDoor ||
                             fridgeLower || sourceDrawer || microwaveDoorPart || applianceDoor;
-                        bool movable = category == 6 && CanPickUp(name);
                         var vertices = new Vector3[(int)vertexCount];
                         var normals = new Vector3[(int)vertexCount];
                         var uv = new Vector2[(int)vertexCount];
@@ -89,6 +90,8 @@ namespace PartyQuest
                             if (i == 0) bounds = new Bounds(v, Vector3.zero);
                             else bounds.Encapsulate(v);
                         }
+                        bool movable = category == 6 && !pivoted && !applianceDoor &&
+                            CanPickUp(name, bounds);
                         var mesh = new Mesh { name = name };
                         lifetime.meshes.Add(mesh);
                         var objectCenter = bounds.center;
@@ -156,7 +159,8 @@ namespace PartyQuest
                         obj.AddComponent<MeshFilter>().sharedMesh = mesh;
                         var renderer = obj.AddComponent<MeshRenderer>();
                         renderer.sharedMaterials = materials;
-                        if (category == 6 && !movable && !pivoted && mesh.bounds.size.magnitude < 0.65f &&
+                        if (category == 6 && !movable && !pivoted && !IsPickupAttachment(name) &&
+                            mesh.bounds.size.magnitude < 0.65f &&
                             !name.StartsWith("Outlet", StringComparison.OrdinalIgnoreCase))
                             drawerProps.Add(obj);
                         var surfaceCenter = bounds.center + (pivoted ? pivot : Vector3.zero);
@@ -224,10 +228,17 @@ namespace PartyQuest
                             collider.center = mesh.bounds.center;
                             collider.size = Vector3.Max(mesh.bounds.size, Vector3.one * 0.005f);
                             var body = obj.AddComponent<Rigidbody>();
-                            body.mass = Mathf.Clamp(mesh.bounds.size.magnitude, 0.1f, 2f);
+                            float size = mesh.bounds.size.magnitude;
+                            body.mass = Mathf.Clamp(0.12f + size * size * size * 0.6f, 0.1f, 8f);
                             body.isKinematic = true;
                             obj.AddComponent<Grabbable>();
                             obj.AddComponent<LocalLightReceiver>();
+                            pickupRoots.Add(obj);
+                        }
+                        else if (category == 6 && IsPickupAttachment(name))
+                        {
+                            // Liquid and inner surfaces travel with their container.
+                            pickupAttachments.Add(obj);
                         }
                         else if (category == 6 && !microwaveDoorPart && !applianceDoor)
                         {
@@ -310,6 +321,7 @@ namespace PartyQuest
                     ConfigureSlider(root.transform, slideRight, glassRight, frame.center.x + frame.size.x * 0.25f,
                         frame.center.z + 0.03f, Vector3.left * 1.1f);
                 }
+                AttachPickupSurfaces(pickupAttachments, pickupRoots);
                 AttachDrawerContents(root.transform, drawerProps);
                 if (combineStatic)
                 {
@@ -328,11 +340,19 @@ namespace PartyQuest
             catch (Exception e)
             {
                 Debug.LogError("Local house could not be loaded: " + e);
-                UnityEngine.Object.Destroy(root);
+                SceneAppearance.DestroyResource(root);
                 appearance?.Dispose();
                 return false;
             }
         }
+
+#if UNITY_EDITOR
+        public static void ReleasePreviewResources(Transform root)
+        {
+            foreach (var lifetime in root.GetComponentsInChildren<SceneAppearanceLifetime>(true))
+                lifetime.Release();
+        }
+#endif
 
         private static void AddShellCollision(GameObject shell, Mesh mesh, SceneAppearanceLifetime lifetime)
         {
@@ -545,13 +565,71 @@ namespace PartyQuest
                 name.StartsWith("Banana_prefab", StringComparison.OrdinalIgnoreCase);
         }
 
-        private static bool CanPickUp(string name)
+        private static readonly string[] PortableItems =
         {
-            name = name.ToLowerInvariant();
-            return name.StartsWith("fridgefood_") || name.StartsWith("cup") || name.StartsWith("plate") || name.StartsWith("apple_prefab") ||
-                name.StartsWith("pear_prefab") || name.StartsWith("banana_prefab") || name.StartsWith("canned0") ||
-                name.StartsWith("cereal") || name.StartsWith("coffee01container") || name.StartsWith("pencil") ||
-                name == "pen" || name == "pot";
+            "fridgefood_", "cup", "plate", "apple_prefab", "pear_prefab", "banana_prefab",
+            "canned", "cereal", "coffee01container", "bottle0", "diningbottle_", "peanutbutter",
+            "jelly", "banningsoda", "cracker", "pastries", "hamburger", "lp_pizza", "pot",
+            "container01salt", "book", "dvd", "notebook", "pencil", "pen", "marker", "ruler",
+            "calculator", "credit card", "remote", "keyboard", "laptopclosed", "mp3dock",
+            "headphones", "vase", "photoframe", "candlebig", "candlesmall", "candle_holder",
+            "shampoo", "toothbrush", "toothpaste", "soap_", "balsam_", "toiletpaper",
+            "props_preBathroom_".ToLowerInvariant(), "shp_pre_", "towel", "pillow",
+            "soderhamn_pillows", "folded clothes", "clothesbasket", "sneakers", "blouse",
+            "peluches_", "cuttingboard", "scissors", "boxsmall", "boxmid", "boxbig", "box002",
+            "garagebox", "trashbag", "stickers", "magnet", "guitaracoustic", "lp_canvas_",
+            "computer", "printer", "turntable", "plant", "sack01container", "box",
+            "lp_flamingo", "picture01_", "picture02_", "picturesetc", "owlpic", "birchpic"
+        };
+        private static readonly string[] PortableFurniture =
+        {
+            "diningfrankchair", "alu_chair", "chairleather_", "officechair", "lawnchair",
+            "porch_stool", "poufsmall", "armchair", "coffeetable", "porch_table"
+        };
+
+        private static bool IsPickupAttachment(string name)
+        {
+            return name.StartsWith("GarageBoxCap", StringComparison.OrdinalIgnoreCase) ||
+                (name.StartsWith("DiningBottle_", StringComparison.OrdinalIgnoreCase) &&
+                (name.EndsWith("_Liquid", StringComparison.OrdinalIgnoreCase) ||
+                 name.EndsWith("_inside", StringComparison.OrdinalIgnoreCase)));
+        }
+
+        public static bool CanPickUp(string name, Bounds bounds)
+        {
+            if (string.IsNullOrEmpty(name) || IsPickupAttachment(name)) return false;
+            string lower = name.ToLowerInvariant();
+            float size = bounds.size.magnitude;
+            if (size < 0.008f) return false;
+            foreach (string prefix in PortableItems)
+                if (lower.StartsWith(prefix, StringComparison.Ordinal) && size <= 1.5f) return true;
+            foreach (string prefix in PortableFurniture)
+                if (lower.StartsWith(prefix, StringComparison.Ordinal) && size <= 2.6f) return true;
+            return false;
+        }
+
+        private static void AttachPickupSurfaces(List<GameObject> surfaces, List<GameObject> roots)
+        {
+            foreach (var surface in surfaces)
+            {
+                string name = surface.name;
+                int suffix = name.LastIndexOf('_');
+                bool boxCap = name.StartsWith("GarageBoxCap", StringComparison.OrdinalIgnoreCase);
+                if (!boxCap && suffix <= 0) continue;
+                string parentName = boxCap ? "GarageBox" + name.Substring("GarageBoxCap".Length)
+                    : name.Substring(0, suffix);
+                GameObject best = null;
+                float distance = float.MaxValue;
+                var renderer = surface.GetComponent<Renderer>();
+                foreach (var candidate in roots)
+                {
+                    if (!candidate.name.Equals(parentName, StringComparison.OrdinalIgnoreCase)) continue;
+                    float d = (candidate.transform.position - renderer.bounds.center).sqrMagnitude;
+                    if (d < distance) { best = candidate; distance = d; }
+                }
+                if (best != null && distance < (boxCap ? 1f : 0.25f))
+                    surface.transform.SetParent(best.transform, true);
+            }
         }
 
         private static Vector3 FindSpawn(Vector3 preferred)
