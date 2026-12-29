@@ -37,6 +37,15 @@ python -B .\tools\Validate-GameMap.py
 
 Экспорт персонажей использует обычную одежду из локальной установки. При наличии наборов Liz Katz и Doja Cat они добавляются в ряд. Для проверки моделей и взаимодействий в редакторе доступен метод `PartyQuest.Editor.CharacterQualityCheck.Review`.
 
+Для выборочного восстановления проблемных моделей поверх существующей локальной библиотеки можно подготовить отдельный каталог и установить его с резервной копией. Команды выполняются из корня проекта.
+
+```powershell
+python -B .\tools\Export-Characters.py --base 'D:\Games\0\House Party\HouseParty_Data\StreamingAssets\Base' --repair-from '.\Assets\LocalGame\Resources\PartyQuestCharacters' --output '.\.cache\character-repairs-new'
+python -B .\tools\Install-CharacterRepairs.py '.\.cache\character-repairs-new' --backup '.\.cache\character-repairs-backup'
+```
+
+Каталоги подготовки и резервной копии должны быть новыми. Метод Unity `PartyQuest.Editor.CharacterQualityCheck.ReviewRepairs` проверяет и сохраняет два ракурса только восстановленных моделей в `References/CharacterReview/Corrected`. Локальные игровые ресурсы и рендеры не включаются в Git.
+
 Экспорт выравнивает мебель второго этажа по полу и переносит вместе с ней предметы, найденные на её поверхностях.
 
 Проверка расстановки небольших предметов запускается командой `python -B .\tools\Audit-ObjectPlacement.py`. Отчёт с исходными координатами, поправками и результатами проверки опоры сохраняется в `.cache/coverage/object-placement.json`. Лучевые пробы отмечают возможные проблемы, которые требуют визуальной проверки.

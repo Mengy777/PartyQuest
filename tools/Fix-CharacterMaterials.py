@@ -6,13 +6,16 @@ import struct
 from MapDependencies import ROOT
 
 
-def fix(directory):
+def fix(directory, reference_directory=None, mutable_from=0):
     manifest = directory / "materials.json"
     data = json.loads(manifest.read_text(encoding="utf8"))
     used = set()
     skin_indices = {}
     for name in (directory / "roster.txt").read_text(encoding="utf8").splitlines():
-        b = (directory / (name + ".bytes")).read_bytes()
+        source = directory / (name + ".bytes")
+        if not source.exists() and reference_directory is not None:
+            source = reference_directory / (name + ".bytes")
+        b = source.read_bytes()
         at = 4
 
         def read(fmt):
@@ -48,6 +51,8 @@ def fix(directory):
                     skin_indices.setdefault(name, []).append(material)
                 at += count * 4
     for index in used:
+        if index < mutable_from:
+            continue
         data["materials"][index]["cutoff"] = 0
         data["materials"][index]["transparent"] = False
     materials = data["materials"]
@@ -60,6 +65,8 @@ def fix(directory):
     female, male = reference("amy"), reference("frank")
     for character, indices in skin_indices.items():
         for index in indices:
+            if index < mutable_from:
+                continue
             material = materials[index]
             if material.get("base") != female["base"]:
                 continue

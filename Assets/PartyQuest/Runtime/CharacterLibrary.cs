@@ -102,6 +102,7 @@ namespace PartyQuest
         private Transform leftTarget, rightTarget;
         private Vector2 movement;
         private bool firstPerson, tracked;
+        public bool RestoredSkin { get; private set; }
         private float phase, lastStride, nextLightUpdate;
         private Renderer[] litRenderers;
 
@@ -119,12 +120,14 @@ namespace PartyQuest
         {
             using (var reader = new BinaryReader(new MemoryStream(bytes)))
             {
-                if (Encoding.ASCII.GetString(reader.ReadBytes(4)) != "PQC1")
+                string format = Encoding.ASCII.GetString(reader.ReadBytes(4));
+                if (format != "PQC1" && format != "PQC2")
                     throw new InvalidDataException("Invalid character data.");
                 var root = new GameObject(name);
                 root.transform.SetParent(parent, false);
                 var rig = root.AddComponent<CharacterRig>();
                 rig.firstPerson = firstPerson;
+                rig.RestoredSkin = format == "PQC2";
                 try
                 {
                     int count = reader.ReadUInt16();
@@ -191,7 +194,7 @@ namespace PartyQuest
                             for (int j = 0; j < indexCount; j++) indices[j] = reader.ReadInt32();
                             // Every exported outfit is complete. Keep the underlying
                             // body surface out of the clothing at the hips.
-                            bool coverPelvis = partName == "Skin";
+                            bool coverPelvis = partName == "Skin" && !rig.RestoredSkin;
                             if (coverPelvis || (firstPerson && (partName == "Skin" || partName == "Shirt")))
                             {
                                 var visible = new List<int>(indices.Length);

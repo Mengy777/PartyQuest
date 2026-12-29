@@ -17,7 +17,7 @@ from scipy.spatial import cKDTree
 import UnityPy
 from UnityPy.helpers.MeshHelper import MeshHandler
 from MapMaterials import SceneMaterials, vector, color
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFilter
 import importlib
 
 world = importlib.import_module("Export-ClosetDoors").world_matrix
@@ -27,6 +27,8 @@ OUTPUT = ROOT / "Assets/LocalGame/Resources/PartyQuestCharacters"
 NAMES = ("amy", "arin", "ashley", "brittney", "dan", "derek",
          "frank", "katherine", "lety", "leah", "madison", "patrick",
          "playerfemale", "playermale", "rachael", "stephanie", "vickie")
+REPAIRED = ("amy", "arin", "ashley", "brittney", "katherine", "lety", "leah",
+            "playerfemale", "rachael", "stephanie", "vickie", "lizkatz", "dojacat")
 UNSAFE = re.compile(r"nude|naked|sex|fetish|erotic|underwear|bikini|intimate|blood|"
                     r"genital|vagina|penis|explicit|topless|bottomless|lingerie", re.I)
 
@@ -37,6 +39,8 @@ class CharacterMaterials(SceneMaterials):
         self.env = env
         self.finished = set()
         self.skin_fallbacks = {}
+        self.fallback_skin_indices = set()
+        self.face_reference = None
         self.current_character = ""
 
     def skin_fallback(self, female):
@@ -82,7 +86,7 @@ class CharacterMaterials(SceneMaterials):
         name = mat.m_Name.casefold()
         result["hair"] = name.endswith("hair") or name.endswith("lashes")
         # Preserve the separate eye layers used by the source material.
-        if "eyes" in name and "_Iris_Texture" in tex:
+        if ("eyes" in name or (self.current_character in REPAIRED and "eye" in name)) and "_Iris_Texture" in tex:
             iris = tex["_Iris_Texture"]
             if iris.m_Texture and iris.m_Texture.m_PathID:
                 result["iris"] = self.texture(iris.m_Texture, "b")[0]
@@ -91,10 +95,15 @@ class CharacterMaterials(SceneMaterials):
                 result["irisRadius"] = float(floats.get("_IrisUVRadius", 0.15))
                 result["irisInner"] = color(colors.get("_Iris_Color_Inner"), [1, 1, 1, 1])
                 result["irisOuter"] = color(colors.get("_Iris_Color_Outer"), [1, 1, 1, 1])
+                if self.current_character in REPAIRED:
+                    result["tint"] = [1, 1, 1, 1]
+                    result["cutoff"] = 0
+                    result["transparent"] = False
                 normal = tex.get("_Sclera_Normal")
                 if normal and normal.m_Texture and normal.m_Texture.m_PathID:
                     result["normal"], result["normalWrap"] = self.texture(normal.m_Texture, "n")
         if not result["base"] and "skin" in name:
+            self.fallback_skin_indices.add(index)
             male = self.current_character in {"dan", "derek", "frank", "patrick", "playermale"}
             has_normal = bool(result.get("normal"))
             for key, value in self.skin_fallback(not male).items():
@@ -125,6 +134,85 @@ class CharacterMaterials(SceneMaterials):
             result["base"] = self.resource_prefix + "/Textures/" + filename
             result["cutoff"], result["transparent"] = 0.4, False
         return index
+
+    def project_fallback_face(self, index, vertices, uv, triangles, head_level, frame):
+        # Transfer the reference face texture onto the target's own head UVs.
+        # This avoids placing a second set of features at the reference UVs.
+        if index not in self.fallback_skin_indices:
+            return
+        result = self.materials[index]
+        path = self.directory / "Textures" / (result["base"].split("/")[-1] + ".png")
+        image = Image.open(path).convert("RGBA")
+        width, height = image.size
+        tri = np.asarray(triangles, int).reshape(-1, 3)
+        centers = vertices[tri].mean(1)
+        face = tri[(centers[:, 1] > head_level + .015) & (np.abs(centers[:, 0]) < .235)]
+        if not len(face):
+            raise ValueError("No face UVs for " + self.current_character)
+        if self.face_reference is None:
+            self.face_reference = make_face_reference(self.env)
+        ref_vertices, ref_uv, ref_tree, ref_frame = self.face_reference
+        target_center, target_basis, target_width = frame
+        ref_center, ref_basis, ref_width = ref_frame
+        projected = ((vertices - target_center) @ target_basis) * (ref_width / target_width)
+        projected = projected @ ref_basis.T + ref_center
+        distances, nearest = ref_tree.query(projected, k=4)
+        neighbors = ref_uv[nearest]
+        weights = 1 / np.maximum(distances, 1e-5) ** 2
+        weights *= np.max(np.abs(neighbors - neighbors[:, :1]), axis=2) < .12
+        source_uv = np.sum(neighbors * weights[:, :, None], axis=1) / weights.sum(1)[:, None]
+        # Use the neck tone at UV seams where the projection is undefined.
+        neck = np.flatnonzero((vertices[:, 1] > head_level - .10) &
+                              (vertices[:, 1] < head_level - .035) &
+                              (np.abs(vertices[:, 0]) < .10))
+        if not len(neck):
+            raise ValueError("No neck UVs for " + self.current_character)
+        pixels = np.asarray(image)
+        coords = uv[neck] % 1
+        samples = pixels[np.minimum(((1 - coords[:, 1]) * height).astype(int), height - 1),
+                         np.minimum((coords[:, 0] * width).astype(int), width - 1), :3]
+        tone = tuple(np.median(samples, axis=0).astype('uint8')) + (255,)
+        mask = Image.new("L", image.size)
+        draw = ImageDraw.Draw(mask)
+        points = np.column_stack((uv[:, 0] * width, (1 - uv[:, 1]) * height))
+        for triangle in face:
+            draw.polygon([tuple(p) for p in points[triangle]], fill=255)
+        mask = mask.filter(ImageFilter.MaxFilter(15)).filter(ImageFilter.GaussianBlur(5))
+        image = Image.composite(Image.new("RGBA", image.size, tone), image, mask)
+        pixels_out = np.array(image)
+        original_pixels = pixels
+        for triangle in face:
+            dst = points[triangle]
+            src = source_uv[triangle]
+            if np.max(np.ptp(src, axis=0)) > .18:
+                continue
+            lo = np.maximum(np.floor(dst.min(0)).astype(int), 0)
+            hi = np.minimum(np.ceil(dst.max(0)).astype(int), [width - 1, height - 1])
+            if np.any(hi < lo):
+                continue
+            a, b, c = dst
+            ab, ac = b - a, c - a
+            det = ab[0] * ac[1] - ab[1] * ac[0]
+            if abs(det) < 1e-6:
+                continue
+            yy, xx = np.mgrid[lo[1]:hi[1]+1, lo[0]:hi[0]+1]
+            dx, dy = xx - a[0], yy - a[1]
+            w1 = (dx * ac[1] - dy * ac[0]) / det
+            w2 = (ab[0] * dy - ab[1] * dx) / det
+            inside = (w1 >= 0) & (w2 >= 0) & (w1 + w2 <= 1)
+            if not inside.any():
+                continue
+            mapped = src[0] + w1[inside, None] * (src[1] - src[0]) + w2[inside, None] * (src[2] - src[0])
+            sx = np.clip(mapped[:, 0] * width, 0, width - 1).astype(int)
+            sy = np.clip((1 - mapped[:, 1]) * height, 0, height - 1).astype(int)
+            pixels_out[yy[inside], xx[inside]] = original_pixels[sy, sx]
+        image = Image.fromarray(pixels_out, "RGBA")
+        filename = "projected_face_" + self.current_character + "_" + str(index)
+        image.save(self.directory / "Textures" / (filename + ".png"), compress_level=2)
+        result["base"] = self.resource_prefix + "/Textures/" + filename
+        result["baseST"] = [1, 1, 0, 0]
+        result["normal"] = ""
+        result["normalScale"] = 0
 
 
 def components(go):
@@ -200,6 +288,49 @@ def read_skin(renderer, space):
     return out, normals, uv, ids, weights, names, h.get_triangles()
 
 
+def face_frame(nodes, space, head_position):
+    eyes = []
+    for go, p in nodes:
+        if "MeshRenderer" not in p or "MeshFilter" not in p or "eye" not in go.m_Name.lower():
+            continue
+        renderer = p["MeshRenderer"].read()
+        if not renderer.m_Enabled or re.search(r"lod[1-9]|shadow", go.m_Name, re.I):
+            continue
+        mesh = MeshHandler(p["MeshFilter"].read().m_Mesh.deref().read()); mesh.process()
+        vertices = np.asarray(mesh.m_Vertices, float)[:, :3]
+        matrix = space @ world(p["Transform"].read())
+        vertices = vertices @ matrix[:3, :3].T + matrix[:3, 3]
+        eyes.append((vertices.min(0) + vertices.max(0)) * .5)
+    if len(eyes) != 2:
+        raise ValueError(f"Expected two eyes for face alignment, got {len(eyes)}")
+    left, right = sorted(eyes, key=lambda v: v[0])
+    center = (left + right) * .5
+    across = right - left
+    width = np.linalg.norm(across)
+    across /= width
+    up = center - head_position
+    up -= across * np.dot(up, across)
+    up /= np.linalg.norm(up)
+    forward = np.cross(across, up)
+    return center, np.column_stack((across, up, forward)), width
+
+
+def make_face_reference(env):
+    root = root_for(env, "assets/assetpackages/base/characters/amy.prefab", "amy")
+    space = np.linalg.inv(world(components(root)["Transform"].read()))
+    nodes = list(walk(root))
+    body = next(p["SkinnedMeshRenderer"].read() for g, p in nodes
+                if "SkinnedMeshRenderer" in p and g.m_Name.endswith("_LOD0"))
+    v, _, uv, _, _, names, subs = read_skin(body, space)
+    head = next(i for i, name in enumerate(names) if name.casefold() == "head")
+    head_position = (space @ world(body.m_Bones[head].deref().read()))[:3, 3]
+    skin_triangles = [np.asarray(sub, int).reshape(-1, 3) for j, sub in enumerate(subs)
+                      if len(sub) and "skin" in body.m_Materials[j].deref().read().m_Name.casefold()]
+    used = np.unique(np.concatenate(skin_triangles).reshape(-1))
+    used = used[(v[used, 1] > 1.4) & (np.abs(v[used, 0]) < .23)]
+    return v[used], uv[used], cKDTree(v[used]), face_frame(nodes, space, head_position)
+
+
 def write_string(out, value):
     value = value.encode("utf8")
     out.extend(struct.pack("<H", len(value)))
@@ -236,6 +367,8 @@ def write_character(name, body_root, clothes_env, materials, output, outfit_over
         parents.append(index)
     head = next((i for i, n in enumerate(bone_names) if n.lower() == "head"), 0)
     head_level = max(1.25, float(bone_matrices[head][1, 3]) - .10)
+    frame = (face_frame(body_nodes, space, bone_matrices[head][:3, 3])
+             if name in {"arin", "stephanie"} else None)
     arm_bones = set()
     for i, bone_name in enumerate(bone_names):
         j = i
@@ -255,6 +388,11 @@ def write_character(name, body_root, clothes_env, materials, output, outfit_over
             if key:
                 outfit.append((kind, root_for(clothes_env, key, name + "_" + kind)))
     kinds = {kind for kind, _ in outfit}
+    if name == "stephanie" and any(g.m_Name == "Dress_LOD0" for _, root in outfit for g, _ in walk(root)):
+        kinds.add("dress")
+    if name == "katherine" and name in REPAIRED:
+        key = next(k for k in clothes_env.container if k.endswith("/katherine_glasses.prefab"))
+        outfit.append(("glasses", root_for(clothes_env, key, "katherine_glasses")))
     if name == "stephanie" and not kinds.intersection({"bottom", "dress"}):
         key = next(k for k in clothes_env.container if k.endswith("/leah_bottom.prefab"))
         outfit.append(("bottom", root_for(clothes_env, key, "leah_bottom")))
@@ -267,7 +405,7 @@ def write_character(name, body_root, clothes_env, materials, output, outfit_over
     # hands and midriff on characters whose source poses differ.
     cloth_faces = []
     for kind, root in outfit:
-        if kind == "hair":
+        if (name in REPAIRED and not (name in {"leah", "vickie", "brittney"} and kind == "bottom")) or kind == "hair":
             continue
         for go, p in walk(root):
             if "SkinnedMeshRenderer" not in p or not (go.m_Name.endswith("_LOD0") or
@@ -278,8 +416,8 @@ def write_character(name, body_root, clothes_env, materials, output, outfit_over
                 continue
             cv, _, _, _, _, _, cs = read_skin(renderer, np.eye(4))
             cloth_faces.extend(cv[np.asarray(s, int).reshape(-1, 3)] for s in cs if len(s))
-    cloth = np.concatenate(cloth_faces)
-    cloth_tree = cKDTree(cloth.mean(1))
+    cloth = np.concatenate(cloth_faces) if cloth_faces else None
+    cloth_tree = cKDTree(cloth.mean(1)) if cloth is not None else None
 
     def covered_points(centers, directions):
         directions = directions.copy()
@@ -297,7 +435,8 @@ def write_character(name, body_root, clothes_env, materials, output, outfit_over
         v = inv * np.einsum('nki,nki->nk', np.broadcast_to(d, q.shape), q)
         t = inv * np.einsum('nki,nki->nk', e2, q)
         return ((np.abs(det) > 1e-9) & (u >= 0) & (v >= 0) & (u + v <= 1) &
-                (t >= -.045) & (t <= .12)).any(1)
+                (t >= (-.015 if name in REPAIRED else -.045)) &
+                (t <= (.055 if name in REPAIRED else .12))).any(1)
     def covered(tri, vertices, normals):
         # A whole triangle must be covered. Testing just its center can remove
         # visible skin at hems, knees and seams.
@@ -345,6 +484,11 @@ def write_character(name, body_root, clothes_env, materials, output, outfit_over
                 tri = np.asarray(sub, int).reshape(-1, 3)
                 c = v[tri].mean(1)
                 x, y = np.abs(c[:, 0]), c[:, 1]
+                if name in REPAIRED and len(tri):
+                    j = len(keep_subs)
+                    mat = materials.material(r.m_Materials[min(j, len(r.m_Materials)-1)])
+                    if frame is not None and mat in materials.fallback_skin_indices:
+                        materials.project_fallback_face(mat, v, uv, tri, head_level, frame)
                 head_mask = (y > head_level) & (x < .235)
                 # Preserve the entire lower body, including feet and knees.
                 # Clothing hems vary per outfit and cannot define a leg cutoff.
@@ -356,16 +500,34 @@ def write_character(name, body_root, clothes_env, materials, output, outfit_over
                 limbs = ~head_region
                 # Remove only fully covered torso triangles. Never cut legs or
                 # feet based on a garment's bounds or a single ray.
-                candidates = np.flatnonzero(limbs & (y > .03) & (y < 1.48) & (x < .30))
-                for start in range(0, len(candidates), 2048):
-                    batch = candidates[start:start + 2048]
-                    limbs[batch[covered(tri[batch], v, n)]] = False
+                if name in REPAIRED:
+                    # Preserve the visible waist, limbs and seams. Only omit the
+                    # small central area fully concealed by the normal outfit.
+                    limbs &= ~((y > .83) & (y < 1.04) & (x < .075))
+                    if cloth_tree is not None:
+                        candidates = np.flatnonzero(limbs & (y > .12) & (y < .88) & (x < .30))
+                        for start in range(0, len(candidates), 2048):
+                            batch = candidates[start:start + 2048]
+                            limbs[batch[covered(tri[batch], v, n)]] = False
+                else:
+                    candidates = np.flatnonzero(limbs & (y > .03) & (y < 1.48) & (x < .30))
+                    for start in range(0, len(candidates), 2048):
+                        batch = candidates[start:start + 2048]
+                        limbs[batch[covered(tri[batch], v, n)]] = False
                 keep_subs.append(tri[limbs])
                 head_subs.append(tri[head_mask] if name not in ("playermale", "playerfemale")
                                  else np.empty((0, 3), dtype=int))
             groups = [("Skin", False, keep_subs), ("Head", True, head_subs)]
         else:
-            groups = [(go.m_Name, mode in ("hair", "head"), subs)]
+            groups = [(go.m_Name, mode in ("hair", "head", "glasses"), subs)]
+            if mode == "glasses":
+                for pointer in r.m_Materials:
+                    index = materials.material(pointer)
+                    result = materials.materials[index]
+                    is_lens = pointer.deref().read().m_Name.casefold().endswith("_glass")
+                    result["cutoff"] = 0
+                    result["transparent"] = is_lens
+                    result["tint"] = [.72, .79, .82, .06] if is_lens else [1, 1, 1, 1]
         for label, is_head, group in groups:
             selected = []
             for j, sub in enumerate(group):
@@ -395,7 +557,7 @@ def write_character(name, body_root, clothes_env, materials, output, outfit_over
             if UNSAFE.search(go.m_Name):
                 continue
             if "SkinnedMeshRenderer" in p:
-                add_skin(go, p, np.eye(4), "hair" if kind == "hair" else "clothes")
+                add_skin(go, p, np.eye(4), "hair" if kind == "hair" else "glasses" if kind == "glasses" else "clothes")
             elif "MeshRenderer" in p and "MeshFilter" in p:
                 r = p["MeshRenderer"].read()
                 if not r.m_Enabled:
@@ -406,12 +568,16 @@ def write_character(name, body_root, clothes_env, materials, output, outfit_over
                 n = np.asarray(h.m_Normals, float)[:, :3]
                 uv = np.asarray(h.m_UV0, float)[:, :2] if h.m_UV0 else np.zeros((len(v), 2))
                 v, n = transform_points(v, n, world(p["Transform"].read()))
-                if kind == "hair":
+                if kind in ("hair", "glasses"):
                     v += bone_matrices[head][:3, 3]
                 ids = np.full((len(v), 4), head)
                 weights = np.zeros((len(v), 4)); weights[:, 0] = 1
                 subs = [(materials.material(r.m_Materials[min(i, len(r.m_Materials)-1)]),
                          np.asarray(s, int).reshape(-1, 3)) for i, s in enumerate(h.get_triangles()) if s]
+                if kind == "glasses" and "glass_loD0".casefold() in go.m_Name.casefold():
+                    for index, _ in subs:
+                        materials.materials[index]["transparent"] = True
+                        materials.materials[index]["tint"] = [.72, .79, .82, .22]
                 parts.append((go.m_Name, True, v, n, uv, ids, weights, subs))
     # The eye renderers are rigidly attached to the head.
     for go, p in body_nodes:
@@ -431,7 +597,7 @@ def write_character(name, body_root, clothes_env, materials, output, outfit_over
                  np.asarray(s, int).reshape(-1, 3)) for i, s in enumerate(h.get_triangles()) if s]
         parts.append((go.m_Name, True, v, n, uv, ids, weights, subs))
 
-    out = bytearray(b"PQC1" + struct.pack("<H", len(bone_ts)))
+    out = bytearray((b"PQC2" if name in REPAIRED else b"PQC1") + struct.pack("<H", len(bone_ts)))
     for i, nm in enumerate(bone_names):
         parent = parents[i]
         local = np.linalg.inv(bone_matrices[parent]) @ bone_matrices[i] if parent >= 0 else bone_matrices[i]
@@ -495,9 +661,52 @@ def export(base, output):
     importlib.import_module("Fix-CharacterMaterials").fix(output)
 
 
+def export_repairs(base, output, reference):
+    """Stage only repaired rigs, preserving existing material indices."""
+    import json
+    output.mkdir(parents=True, exist_ok=True)
+    if (output / "materials.json").exists():
+        raise ValueError("Use an empty staging directory")
+    streaming = base.parent
+    paths = [base / "Characters/base_characters", base / "Clothing/base_clothing",
+             streaming / "Liz Katz/Characters/lizkatz_characters",
+             streaming / "Liz Katz/Clothing/lizkatz_clothing",
+             streaming / "Doja Cat/Characters/dojacat_characters",
+             streaming / "Doja Cat/Clothing/dojacat_clothing"]
+    chars = UnityPy.load(*(str(p) for p in paths))
+    materials = CharacterMaterials(output, chars)
+    materials.materials = json.loads((reference / "materials.json").read_text(encoding="utf8"))["materials"]
+    first_new = len(materials.materials)
+    for name in REPAIRED:
+        if name in ("lizkatz", "dojacat"):
+            display, garments = {
+                "lizkatz": ("Liz Katz", (("top", "ch_lizkatz_casualtop"), ("bottom", "ch_lizkatz_casualbottom"),
+                                          ("shoes", "ch_lizkatz_casualshoes"), ("hair", "lizkatz_hair"))),
+                "dojacat": ("Doja Cat", (("dress", "ch_amala_top"), ("shoes", "dojacat_shoes"),
+                                          ("hair", "dojacat_hair")))
+            }[name]
+            root = root_for(chars, "", display)
+            outfit = []
+            for kind, stem in garments:
+                key = next(k for k in chars.container if k.endswith("/" + stem + ".prefab"))
+                outfit.append((kind, root_for(chars, key, stem)))
+            write_character(name, root, chars, materials, output, outfit)
+        else:
+            root = root_for(chars, f"assets/assetpackages/base/characters/{name}.prefab", name)
+            write_character(name, root, chars, materials, output)
+    materials.save()
+    (output / "roster.txt").write_text((reference / "roster.txt").read_text(encoding="utf8"), encoding="utf8")
+    importlib.import_module("Fix-CharacterMaterials").fix(output, reference, first_new)
+    (output / "repair-material-start.txt").write_text(str(first_new), encoding="ascii")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=OUTPUT)
+    parser.add_argument("--repair-from", type=Path, help="Stage only repaired characters using this existing library")
     args = parser.parse_args()
-    export(args.base, args.output)
+    if args.repair_from:
+        export_repairs(args.base, args.output, args.repair_from)
+    else:
+        export(args.base, args.output)

@@ -160,8 +160,83 @@ namespace PartyQuest.Editor
         [MenuItem("PartyQuest/Export individual character previews")]
         public static void CaptureIndividuals()
         {
+            var names = Resources.Load<TextAsset>("PartyQuestCharacters/roster").text
+                .Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
+            CaptureIndividuals(names, "References/CharacterReview");
+        }
+
+        private static readonly string[] RepairNames = {
+            "amy", "arin", "ashley", "brittney", "katherine", "lety", "leah",
+            "playerfemale", "rachael", "stephanie", "vickie", "lizkatz", "dojacat"
+        };
+
+        public static void ReviewRepairs()
+        {
+            var root = new GameObject("Character repair checks");
+            var library = root.AddComponent<CharacterLibrary>();
+            library.Initialize(false);
+            try
+            {
+                foreach (string name in RepairNames)
+                {
+                    var rig = library.Create(name, root.transform, false);
+                    if (rig == null || !rig.RestoredSkin) throw new InvalidOperationException("Unrepaired " + name);
+                    var skins = rig.GetComponentsInChildren<SkinnedMeshRenderer>();
+                    var body = Array.Find(skins, s => s.name == "Skin");
+                    if (body == null) throw new InvalidOperationException("Missing skin " + name);
+                    bool left = false, right = false, waist = false;
+                    foreach (var vertex in body.sharedMesh.vertices)
+                    {
+                        if (vertex.y > .45f && vertex.y < .78f && vertex.x < -.025f) left = true;
+                        if (vertex.y > .45f && vertex.y < .78f && vertex.x > .025f) right = true;
+                        if (vertex.y > 1.05f && vertex.y < 1.30f && Mathf.Abs(vertex.x) < .18f) waist = true;
+                    }
+                    // Trousers can cover the complete thigh in the source rig.
+                    // Check their geometry as well as the exposed skin.
+                    if (name == "brittney" || name == "leah" || name == "vickie")
+                    {
+                        foreach (var skin in skins)
+                        {
+                            if (skin == body || skin.name == "Head") continue;
+                            foreach (var vertex in skin.sharedMesh.vertices)
+                            {
+                                if (vertex.y > .45f && vertex.y < .78f && vertex.x < -.025f) left = true;
+                                if (vertex.y > .45f && vertex.y < .78f && vertex.x > .025f) right = true;
+                            }
+                        }
+                    }
+                    // Some source bodies omit the torso beneath a complete shirt.
+                    // In that case confirm the outfit covers the waist region.
+                    if (!waist)
+                    {
+                        foreach (var skin in skins)
+                        {
+                            if (skin == body || skin.name == "Head") continue;
+                            foreach (var vertex in skin.sharedMesh.vertices)
+                                if (vertex.y > 1.05f && vertex.y < 1.30f && Mathf.Abs(vertex.x) < .18f)
+                                    waist = true;
+                        }
+                    }
+                    if (!left || !right || !waist) throw new InvalidOperationException("Missing body regions " + name);
+                    foreach (var skin in skins)
+                    {
+                        var mesh = new Mesh();
+                        skin.BakeMesh(mesh);
+                        if (mesh.vertexCount == 0) throw new InvalidOperationException("Empty mesh " + name);
+                        UnityEngine.Object.DestroyImmediate(mesh);
+                    }
+                    UnityEngine.Object.DestroyImmediate(rig.gameObject);
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
+            CaptureIndividuals(RepairNames, "References/CharacterReview/Corrected");
+            Debug.Log("PartyQuest character repairs reviewed: " + RepairNames.Length);
+        }
+
+        private static void CaptureIndividuals(string[] names, string destination)
+        {
             const int width = 640, height = 900;
-            string directory = Path.GetFullPath("References/CharacterReview");
+            string directory = Path.GetFullPath(destination);
             Directory.CreateDirectory(directory);
             var root = new GameObject("Character preview");
             var cameraObject = new GameObject("Preview camera");
@@ -185,8 +260,6 @@ namespace PartyQuest.Editor
             var previous = RenderTexture.active;
             try
             {
-                var names = Resources.Load<TextAsset>("PartyQuestCharacters/roster").text
-                    .Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
                 foreach (string name in names)
                 {
                     var rig = library.Create(name, root.transform, false);
@@ -301,7 +374,7 @@ namespace PartyQuest.Editor
                         if (vertex.y < 0.6f && vertex.x > 0.025f) rightLeg = true;
                     }
                     if (!leftLeg || !rightLeg) throw new InvalidOperationException("Missing lower leg geometry: " + name);
-                    if (skinBody != null)
+                    if (skinBody != null && !rig.RestoredSkin)
                     {
                         var mesh = skinBody.sharedMesh;
                         var vertices = mesh.vertices;
