@@ -56,17 +56,16 @@ namespace PartyQuest
                 }
                 scores[slot] = score;
                 positions[slot] = new Vector4(pos.x, pos.y, pos.z, light.radius);
-                float energy = Mathf.Min(light.intensity / 12.5664f, 30f);
+                // Convert source HDRP intensities to the bounded linear range used
+                // by the Quest surface shader. Raw values bleach nearby meshes.
+                float energy = Mathf.Min(light.intensity / 12.5664f * 0.06f, 3f);
                 colors[slot] = new Vector4(light.color[0] * energy, light.color[1] * energy, light.color[2] * energy, 1);
             }
-            bool indoors = point.x > -9.1f && point.x < 9.8f && point.z > -5.2f && point.z < 4.9f && point.y < 6.5f;
-            var ambient = indoors ? new Vector4(0.13f, 0.105f, 0.085f, 1) : new Vector4(0.055f, 0.075f, 0.12f, 1);
             foreach (var renderer in renderers)
             {
                 if (renderer == null) continue;
                 renderer.GetPropertyBlock(block);
                 block.SetFloat("_HasLocalLights", 1);
-                block.SetVector("_LocalAmbient", ambient);
                 block.SetVectorArray("_LocalLightPositions", positions);
                 block.SetVectorArray("_LocalLightColors", colors);
                 renderer.SetPropertyBlock(block);

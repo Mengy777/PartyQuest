@@ -10,7 +10,8 @@ $android = (Join-Path $editor 'Data/PlaybackEngines/AndroidPlayer').Replace('\',
 $ndk = "$android/NDK"
 $sdk = "$android/SDK"
 $library = "$export/unityLibrary"
-$cache = (Join-Path $PartyQuestRoot '.cache/il2cpp-export').Replace('\','/')
+$work = if ($env:PARTYQUEST_BUILD_WORK) { $env:PARTYQUEST_BUILD_WORK } else { Join-Path $PartyQuestRoot '.cache' }
+$cache = (Join-Path $work 'il2cpp-export').Replace('\','/')
 New-Item -ItemType Directory -Force $cache | Out-Null
 $env:ANDROID_SDK_ROOT=$sdk
 $env:ANDROID_NDK_ROOT=$ndk

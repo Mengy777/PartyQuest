@@ -21,6 +21,7 @@ namespace PartyQuest
             Root = new GameObject(right ? "Right hand" : "Left hand");
             Root.transform.SetParent(parent, false);
             Root.layer = 2;
+            Root.AddComponent<LocalLightReceiver>();
             var skin = CreateSkin(new Color(0.63f, 0.37f, 0.25f), 0);
             var fingerSkin = CreateSkin(new Color(0.63f, 0.37f, 0.25f), 1);
             var nail = CreateSkin(new Color(0.76f, 0.51f, 0.43f), 2);

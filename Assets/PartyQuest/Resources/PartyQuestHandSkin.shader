@@ -5,6 +5,7 @@ Shader "PartyQuest/HandSkin"
         _Color ("Color", Color) = (0.6,0.35,0.25,1)
         _Part ("0 palm, 1 finger, 2 nail", Float) = 0
         _Side ("Hand side", Float) = 1
+        _HasLocalLights ("Has local lights", Float) = 0
     }
     SubShader
     {
@@ -18,8 +19,10 @@ Shader "PartyQuest/HandSkin"
             #pragma fragment frag
             #pragma multi_compile_instancing
             #include "UnityCG.cginc"
+            #include "PartyQuestLighting.cginc"
             float4 _Color;
-            float _Part, _Side;
+            float _Part, _Side, _HasLocalLights;
+            float4 _LocalLightPositions[4], _LocalLightColors[4];
             struct appdata
             {
                 float4 vertex : POSITION;
@@ -115,7 +118,14 @@ Shader "PartyQuest/HandSkin"
                 float spec=pow(saturate(dot(n,h)),_Part>1.5?38:22)
                     *(_Part>1.5?0.18:0.055);
                 float rim=pow(1-saturate(dot(n,v)),3)*0.025;
-                return float4(base*diffuse+spec+rim,1);
+                float3 lit = base*diffuse+spec+rim;
+                if (_HasLocalLights > 0.5)
+                {
+                    float3 local = PQLocalLight(i.world, n, v, base, 0, 0.55, 1,
+                        _LocalLightPositions, _LocalLightColors);
+                    lit = lerp(base * PQNightLight(n), local, PQInteriorWeight(i.world));
+                }
+                return float4(PQLimitHighlights(lit),1);
             }
             ENDCG
         }

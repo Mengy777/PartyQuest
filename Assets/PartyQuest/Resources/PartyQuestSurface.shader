@@ -47,13 +47,8 @@ Shader "PartyQuest/Surface"
         _InteriorShell ("Interior shell backing", Float) = 0
         _HasInteriorBacking ("Interior backing volume", Float) = 0
         _InteriorBacking ("Interior backing", 3D) = "white" {}
-        _HasOutdoorLight ("Outdoor light field", Float) = 0
-        _OutdoorLightLow ("Outdoor light at ground", 2D) = "black" {}
-        _OutdoorLightMiddle ("Outdoor light at middle height", 2D) = "black" {}
-        _OutdoorLightHigh ("Outdoor light at upper height", 2D) = "black" {}
         _FloorPattern ("Floor pattern", Float) = 0
         _HasLocalLights ("Has local lights", Float) = 0
-        _LocalAmbient ("Local ambient", Vector) = (0.1,0.1,0.1,1)
         _SurfaceExposure ("Surface exposure", Float) = 1
         _SurfaceTint ("Surface tint", Vector) = (1,1,1,1)
         [HideInInspector] _SrcBlend ("Source blend", Float) = 1
@@ -75,11 +70,11 @@ Shader "PartyQuest/Surface"
             #pragma fragment frag
             #pragma multi_compile_instancing
             #include "UnityCG.cginc"
+            #include "PartyQuestLighting.cginc"
 
             sampler2D _BaseMap, _NormalMap, _DetailNormalMap, _IrisMap, _MaskMap, _EmissionMap, _BakedLight, _BakedDirection;
             float _HasDetailNormal, _HasIris, _IrisRadius, _HairSurface;
             float4 _IrisInner, _IrisOuter;
-            sampler2D _OutdoorLightLow, _OutdoorLightMiddle, _OutdoorLightHigh;
             sampler3D _InteriorBacking;
             samplerCUBE _ReflectionProbe;
             sampler2D _FloorContactLower, _FloorContactUpper;
@@ -87,11 +82,11 @@ Shader "PartyQuest/Surface"
             float _LaundryPlaster;
             float _NormalScale, _Metallic, _Smoothness, _Cutoff;
             float _HasNormal, _HasMask, _HasBakedLight, _HasDirection, _FloorPattern, _HasEmissionMap, _NightOutside;
-            float _SurfaceExposure, _InteriorShell, _HasOutdoorLight, _HasInteriorBacking;
+            float _SurfaceExposure, _InteriorShell, _HasInteriorBacking;
             float _HasReflectionProbe, _TransparentSurface, _HasFloorContact, _CanReflect, _BakedLightLimit;
             float4 _SurfaceTint, _MaskRemapMin, _MaskRemapMax;
             float _HasLocalLights;
-            float4 _LocalAmbient, _LocalLightPositions[4], _LocalLightColors[4];
+            float4 _LocalLightPositions[4], _LocalLightColors[4];
 
             float3 filmic(float3 x)
             {
@@ -242,7 +237,7 @@ Shader "PartyQuest/Surface"
                 // The inner faces of the house shell retain the room lighting.
                 float nightOutside = _NightOutside * (1 - step(0.5, _InteriorShell) * (face < 0 ? 1 : 0));
                 float3 nightTint = lerp(float3(1, 1, 1), float3(0.62, 0.73, 1.0), nightOutside);
-                float3 lit = diffuse * lerp(0.24, 0.012, nightOutside)
+                float3 lit = diffuse * 0.24
                     * _SurfaceExposure * _SurfaceTint.rgb * nightTint + emission;
                 if (_HairSurface > 0.5)
                 {
@@ -272,58 +267,16 @@ Shader "PartyQuest/Surface"
                         * smoothstep(0.5, 0.9, n.y);
                     lit *= 1 - contact * inside * floorWeight * 0.38;
                 }
-                if (_HasOutdoorLight > 0.5)
-                {
-                    float2 uv = (i.worldPosition.xz - float2(-20, -25)) / 40;
-                    float inField = step(0, uv.x) * step(uv.x, 1) * step(0, uv.y) * step(uv.y, 1);
-                    float3 field;
-                    if (i.worldPosition.y < 1.5)
-                        field = lerp(tex2D(_OutdoorLightLow, uv).rgb, tex2D(_OutdoorLightMiddle, uv).rgb,
-                            saturate((i.worldPosition.y - 0.15) / 1.35));
-                    else
-                        field = lerp(tex2D(_OutdoorLightMiddle, uv).rgb, tex2D(_OutdoorLightHigh, uv).rgb,
-                            saturate((i.worldPosition.y - 1.5) / 2));
-                    // Keep the outdoor field from bleeding through the ground under the house.
-                    float house = smoothstep(-9.1, -8.8, i.worldPosition.x) * (1 - smoothstep(9.5, 9.8, i.worldPosition.x))
-                        * smoothstep(-5.2, -4.9, i.worldPosition.z) * (1 - smoothstep(4.6, 4.9, i.worldPosition.z));
-                    float ground = (1 - smoothstep(0.1, 0.4, i.worldPosition.y)) * saturate(n.y);
-                    lit += baseColor.rgb * field * inField * (1 - house * ground) * _SurfaceExposure * nightOutside
-                        * (0.35 + 0.65 * saturate(n.y)) * 0.08;
-                }
                 if (_HasLocalLights > 0.5 && _HasBakedLight < 0.5)
                 {
-                    // Source fixture positions provide spatial lighting for moving
-                    // characters and props. GGX highlights follow surface roughness.
-                    float3 localDiffuse = _LocalAmbient.rgb;
-                    float3 localSpecular = 0;
-                    float rough = max(0.12, 1 - saturate(smoothness));
-                    float a2 = rough * rough * rough * rough;
-                    float nv = max(0.05, saturate(dot(n, view)));
-                    for (int k = 0; k < 4; k++)
-                    {
-                        float3 delta = _LocalLightPositions[k].xyz - i.worldPosition;
-                        float d2 = max(dot(delta, delta), 0.01);
-                        float radius = max(_LocalLightPositions[k].w, 0.01);
-                        float attenuation = (1 - smoothstep(0.65, 1, sqrt(d2) / radius)) / (d2 + 1);
-                        float3 energy = _LocalLightColors[k].rgb * attenuation;
-                        float3 l = delta * rsqrt(d2);
-                        float nl = saturate(dot(n, l));
-                        float3 h = normalize(l + view);
-                        float nh = saturate(dot(n, h));
-                        float vh = saturate(dot(view, h));
-                        float denom = nh * nh * (a2 - 1) + 1;
-                        float distribution = a2 / max(3.14159 * denom * denom, 0.0001);
-                        float visibility = 1 / max(4 * (nl * (1 - rough) + rough) *
-                            (nv * (1 - rough) + rough), 0.1);
-                        float3 f0 = lerp(float3(0.04,0.04,0.04), saturate(baseColor.rgb), saturate(metallic));
-                        float3 fresnel = f0 + (1 - f0) * pow(1 - vh, 5);
-                        localDiffuse += energy * nl;
-                        localSpecular += energy * nl * distribution * visibility * fresnel;
-                    }
-                    lit = (baseColor.rgb * localDiffuse * (1 - saturate(metallic)) *
-                        lerp(1, ao, 0.5) + localSpecular) * _SurfaceExposure + emission;
+                    float3 local = PQLocalLight(i.worldPosition, n, view, baseColor.rgb,
+                        metallic, smoothness, ao, _LocalLightPositions, _LocalLightColors);
+                    float3 outside = baseColor.rgb * PQNightLight(n);
+                    lit = lerp(outside, local, PQInteriorWeight(i.worldPosition)) + emission;
                 }
-                float3 result = filmic(lit);
+                else if (nightOutside > 0.5)
+                    lit = baseColor.rgb * PQNightLight(n) + emission;
+                float3 result = filmic(PQLimitHighlights(lit));
                 if (useReflection)
                 {
                     float facing = saturate(dot(n, view));
@@ -332,6 +285,7 @@ Shader "PartyQuest/Surface"
                     float3 reflected = texCUBElod(_ReflectionProbe,
                         float4(reflect(-view, n), (1 - saturate(smoothness)) * 6)).rgb;
                     reflected *= lerp(1, 0.16, nightOutside);
+                    reflected /= max(1, max(reflected.r, max(reflected.g, reflected.b)));
                     float3 weight = fresnel * lerp(0.25, 1, saturate(smoothness));
                     // Keep the diffuse texture visible on opaque dielectrics at
                     // grazing angles when sampling the low-resolution probes.

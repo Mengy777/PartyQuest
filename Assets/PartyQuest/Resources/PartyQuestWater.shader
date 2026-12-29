@@ -4,8 +4,6 @@ Shader "PartyQuest/Water"
     {
         _WaveNormal ("Wave normal", 2D) = "bump" {}
         _WaterColor ("Water color", Vector) = (0,0.9,0.86,1)
-        _OutdoorLightLow ("Outdoor light at ground", 2D) = "black" {}
-        _OutdoorLightMiddle ("Outdoor light at middle height", 2D) = "black" {}
         _ReflectionProbe ("Baked reflection", Cube) = "black" {}
         _HasReflectionProbe ("Has reflection", Float) = 0
         _CanReflect ("Reflective surface", Float) = 1
@@ -23,7 +21,8 @@ Shader "PartyQuest/Water"
             #pragma vertex vert
             #pragma fragment frag
             #include "UnityCG.cginc"
-            sampler2D _WaveNormal, _OutdoorLightLow, _OutdoorLightMiddle;
+            #include "PartyQuestLighting.cginc"
+            sampler2D _WaveNormal;
             samplerCUBE _ReflectionProbe;
             float4 _WaterColor;
             float _HasReflectionProbe;
@@ -47,11 +46,12 @@ Shader "PartyQuest/Water"
                 float3 n = normalize(float3((a.x + b.y) * 0.22, 1, (a.y + b.x) * 0.22));
                 float3 view = normalize(_WorldSpaceCameraPos - i.world);
                 float fresnel = 0.035 + 0.965 * pow(1 - saturate(dot(n, view)), 5);
-                float2 uv = (p - float2(-20, -25)) / 40;
-                float3 light = lerp(tex2D(_OutdoorLightLow, uv).rgb, tex2D(_OutdoorLightMiddle, uv).rgb, 0.65);
-                float3 color = _WaterColor.rgb * float3(0.055, 0.12, 0.15) + light * _WaterColor.rgb * 0.13;
+                float3 color = PQFilmic(_WaterColor.rgb * PQNightLight(n) * 0.65);
                 if (_HasReflectionProbe > 0.5)
-                    color = lerp(color, texCUBElod(_ReflectionProbe, float4(reflect(-view, n), 1)).rgb, fresnel);
+                {
+                    float3 reflected = texCUBElod(_ReflectionProbe, float4(reflect(-view, n), 1)).rgb * 0.16;
+                    color = lerp(color, min(reflected, 0.5), fresnel);
+                }
                 return float4(color, lerp(0.52, 0.94, fresnel));
             }
             ENDCG

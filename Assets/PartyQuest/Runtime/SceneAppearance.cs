@@ -34,7 +34,6 @@ namespace PartyQuest
         private readonly SceneAppearanceData data;
         private readonly Dictionary<long, Material> materials = new Dictionary<long, Material>();
         private readonly Dictionary<int, Texture2D> lights = new Dictionary<int, Texture2D>();
-        private readonly Texture2D outdoorLow, outdoorMiddle, outdoorHigh;
         private readonly Texture2D floorContactLower, floorContactUpper;
         private Texture3D interiorBacking;
 
@@ -46,9 +45,6 @@ namespace PartyQuest
             Resources.UnloadAsset(asset);
             if (data == null || data.materials == null || data.lightmaps == null)
                 throw new InvalidOperationException("Scene material data is invalid.");
-            outdoorLow = Resources.Load<Texture2D>("PartyQuestMap/OutdoorLightLow");
-            outdoorMiddle = Resources.Load<Texture2D>("PartyQuestMap/OutdoorLightMiddle");
-            outdoorHigh = Resources.Load<Texture2D>("PartyQuestMap/OutdoorLightHigh");
             floorContactLower = Resources.Load<Texture2D>("PartyQuestMap/FloorContactLower");
             floorContactUpper = Resources.Load<Texture2D>("PartyQuestMap/FloorContactUpper");
             if (manifest == "PartyQuestMap/SceneV3/materials" && SystemInfo.supports3DTextures)
@@ -151,11 +147,6 @@ namespace PartyQuest
                 var wave = Texture(source.normal, source.normalWrap);
                 if (wave != null) water.SetTexture("_WaveNormal", wave);
                 water.SetVector("_WaterColor", Vector(source.waterColor));
-                if (outdoorLow != null && outdoorMiddle != null)
-                {
-                    water.SetTexture("_OutdoorLightLow", outdoorLow);
-                    water.SetTexture("_OutdoorLightMiddle", outdoorMiddle);
-                }
                 materials.Add(key, water);
                 return water;
             }
@@ -209,14 +200,6 @@ namespace PartyQuest
             material.SetFloat("_Cutoff", source.cutoff);
             material.SetFloat("_HasBakedLight", light >= 0 ? 1 : 0);
             material.SetFloat("_NightOutside", nightExterior ? 1 : 0);
-            bool outdoor = nightExterior && outdoorLow != null && outdoorMiddle != null && outdoorHigh != null;
-            material.SetFloat("_HasOutdoorLight", outdoor ? 1 : 0);
-            if (outdoor)
-            {
-                material.SetTexture("_OutdoorLightLow", outdoorLow);
-                material.SetTexture("_OutdoorLightMiddle", outdoorMiddle);
-                material.SetTexture("_OutdoorLightHigh", outdoorHigh);
-            }
             if (light >= 0)
             {
                 material.SetTexture("_BakedLight", Light(light));
