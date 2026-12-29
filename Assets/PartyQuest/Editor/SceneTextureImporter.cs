@@ -8,6 +8,32 @@ namespace PartyQuest.Editor
     {
         private void OnPreprocessTexture()
         {
+            if (assetPath.StartsWith("Assets/LocalGame/Resources/PartyQuestCharacters/Textures/", StringComparison.OrdinalIgnoreCase))
+            {
+                var character = (TextureImporter)assetImporter;
+                string file = System.IO.Path.GetFileName(assetPath);
+                character.textureType = TextureImporterType.Default;
+                character.sRGBTexture = !file.StartsWith("n_", StringComparison.OrdinalIgnoreCase);
+                character.mipmapEnabled = true;
+                character.isReadable = false;
+                character.alphaSource = TextureImporterAlphaSource.FromInput;
+                character.alphaIsTransparency = false;
+                character.filterMode = FilterMode.Trilinear;
+                character.maxTextureSize = 4096;
+                character.anisoLevel = 8;
+                if (file.StartsWith("cutout_", StringComparison.OrdinalIgnoreCase))
+                {
+                    character.mipMapsPreserveCoverage = true;
+                    character.alphaTestReferenceValue = 0.4f;
+                }
+                var quest = character.GetPlatformTextureSettings("Android");
+                quest.overridden = true;
+                quest.maxTextureSize = 4096;
+                quest.format = TextureImporterFormat.ASTC_4x4;
+                quest.compressionQuality = 100;
+                character.SetPlatformTextureSettings(quest);
+                return;
+            }
             if (!assetPath.StartsWith("Assets/LocalGame/Resources/PartyQuestMap/SceneV3/Textures/", StringComparison.OrdinalIgnoreCase))
                 return;
             var importer = (TextureImporter)assetImporter;

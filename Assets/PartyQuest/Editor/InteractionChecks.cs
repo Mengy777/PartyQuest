@@ -26,6 +26,7 @@ namespace PartyQuest.Editor
                 Physics.SyncTransforms();
                 var origin = root.transform.position + Vector3.up;
                 Require(InteractionQueries.DoorAt(origin, Vector3.forward) == door, "Door ray");
+                Require(InteractionQueries.Hint(origin, Vector3.forward, true) == "", "No XR door label");
                 door.Toggle();
                 Require(door.IsOpen, "Door opens");
                 door.Toggle();
@@ -37,6 +38,21 @@ namespace PartyQuest.Editor
                 item.Release(Vector3.zero);
                 body.position += Vector3.up;
                 Require(item.ResetToHome() && body.isKinematic && Vector3.Distance(body.position, home) < 0.01f, "Item reset");
+                var drawerObject = Cube(root.transform, "Drawer", new Vector3(2, 1, 2), new Vector3(1, 0.3f, 0.1f));
+                var drawer = drawerObject.AddComponent<DoorHinge>();
+                drawer.SetSlide(Vector3.back * 0.38f);
+                itemObject.transform.position = drawerObject.transform.position;
+                Physics.SyncTransforms();
+                Require(drawer.ContainsItem(itemObject.transform.position, out _), "Drawer contents detection");
+                item.AttachTo(drawer.transform);
+                var local = itemObject.transform.localPosition;
+                drawer.Toggle(); drawer.Advance(1);
+                Require(itemObject.transform.parent == drawer.transform && itemObject.transform.localPosition == local &&
+                    Vector3.Distance(itemObject.transform.position, drawer.transform.TransformPoint(local)) < 0.01f,
+                    "Drawer contents move");
+                Require(item.TryHold() && itemObject.transform.parent == null, "Remove drawer contents");
+                item.Release(Vector3.zero);
+                Require(item.ResetToHome() && itemObject.transform.parent == drawer.transform, "Return drawer contents");
                 Physics.SyncTransforms();
                 var floorOrigin = root.transform.position + new Vector3(-2, 2, 0);
                 Require(InteractionQueries.Raycast(floorOrigin, Vector3.down, out var hit) &&

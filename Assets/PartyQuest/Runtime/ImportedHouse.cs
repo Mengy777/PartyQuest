@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using UnityEngine;
@@ -32,6 +33,7 @@ namespace PartyQuest
                 staticRoot.transform.SetParent(root.transform, false);
                 GameObject frontDoorObject = null;
                 GameObject microwaveDoor = null;
+                var drawerProps = new List<GameObject>();
                 Bounds? frontFrame = null, slideFrame = null;
                 GameObject slideLeft = null, slideRight = null, glassLeft = null, glassRight = null;
                 using (var reader = new BinaryReader(new MemoryStream(asset.bytes), Encoding.UTF8))
@@ -128,7 +130,7 @@ namespace PartyQuest
                                 microwaveDoor = new GameObject("Microwave door");
                                 microwaveDoor.transform.SetParent(root.transform, false);
                                 microwaveDoor.transform.localPosition = pivot;
-                                microwaveDoor.AddComponent<DoorHinge>().SetDirection(-1f);
+                                microwaveDoor.AddComponent<DoorHinge>().SetDirection(1f);
                             }
                             obj.transform.SetParent(microwaveDoor.transform, false);
                         }
@@ -153,6 +155,9 @@ namespace PartyQuest
                         obj.AddComponent<MeshFilter>().sharedMesh = mesh;
                         var renderer = obj.AddComponent<MeshRenderer>();
                         renderer.sharedMaterials = materials;
+                        if (category == 6 && !movable && !pivoted && mesh.bounds.size.magnitude < 0.65f &&
+                            !name.StartsWith("Outlet", StringComparison.OrdinalIgnoreCase))
+                            drawerProps.Add(obj);
                         var surfaceCenter = bounds.center + (pivoted ? pivot : Vector3.zero);
                         bool indoorSurface = category != 7 && Mathf.Abs(surfaceCenter.x) <= 10f &&
                             Mathf.Abs(surfaceCenter.z) <= 6f;
@@ -283,6 +288,7 @@ namespace PartyQuest
                     ConfigureSlider(root.transform, slideRight, glassRight, frame.center.x + frame.size.x * 0.25f,
                         frame.center.z + 0.03f, Vector3.left * 1.1f);
                 }
+                AttachDrawerContents(root.transform, drawerProps);
                 if (combineStatic)
                 {
                     try { StaticBatchingUtility.Combine(staticRoot); }
@@ -378,30 +384,110 @@ namespace PartyQuest
             float max = alongX ? frame.max.x : frame.max.z;
             float coordinate = alongX ? pivot.x : pivot.z;
             bool fromMin = Mathf.Abs(coordinate - min) <= Mathf.Abs(coordinate - max);
-            var closedPivot = pivot;
-            if (alongX)
-            {
-                closedPivot.x = fromMin ? min + 0.10f : max - 0.10f;
-                closedPivot.z = frame.center.z;
-            }
-            else
-            {
-                closedPivot.z = fromMin ? min + 0.10f : max - 0.10f;
-                closedPivot.x = frame.center.x;
-            }
             var desired = (alongX ? Vector3.right : Vector3.forward) * (fromMin ? 1f : -1f);
             float yaw = Vector3.SignedAngle(current, desired, Vector3.up);
-            closedPivot.y = frame.min.y + 0.01f;
             float width = max - min - 0.20f;
             var scale = Vector3.one;
             if (sourceX) scale.x = width / Mathf.Max(size.x, 0.01f);
             else scale.z = width / Mathf.Max(size.z, 0.01f);
             scale.y = (frame.size.y - 0.18f) / Mathf.Max(size.y, 0.01f);
+            // Align the transformed panel bounds to the opening. The source
+            // hinge pivot is offset from the panel edge on some editions.
+            var rotation = Quaternion.Euler(0, yaw, 0);
+            var oriented = new Bounds();
+            for (int i = 0; i < 8; i++)
+            {
+                var corner = mesh.bounds.center + Vector3.Scale(mesh.bounds.extents,
+                    new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1));
+                corner = rotation * Vector3.Scale(corner, scale);
+                if (i == 0) oriented = new Bounds(corner, Vector3.zero);
+                else oriented.Encapsulate(corner);
+            }
+            var closedPivot = frame.center - oriented.center;
+            closedPivot.y = frame.min.y + 0.01f - oriented.min.y;
             door.transform.localScale = scale;
             door.transform.localPosition = closedPivot;
+            AddFrontDoorGlass(door.transform, mesh.bounds, sourceX);
             var hinge = door.GetComponent<DoorHinge>() ?? door.AddComponent<DoorHinge>();
             hinge.SetClosedRotation(yaw);
             hinge.SetDirection(-1f);
+        }
+
+        private static void AttachDrawerContents(Transform root, List<GameObject> props)
+        {
+            var drawers = root.GetComponentsInChildren<DoorHinge>(true);
+            var items = root.GetComponentsInChildren<Grabbable>(true);
+            foreach (var item in items)
+            {
+                DoorHinge best = null;
+                float distance = float.MaxValue;
+                foreach (var drawer in drawers)
+                {
+                    if (drawer.ContainsItem(item.transform.position, out float d) && d < distance)
+                    {
+                        best = drawer;
+                        distance = d;
+                    }
+                }
+                if (best != null) item.AttachTo(best.transform);
+            }
+            foreach (var prop in props)
+            {
+                var filter = prop.GetComponent<MeshFilter>();
+                if (filter == null) continue;
+                Vector3 center = prop.transform.TransformPoint(filter.sharedMesh.bounds.center);
+                DoorHinge best = null;
+                float distance = float.MaxValue;
+                foreach (var drawer in drawers)
+                    if (drawer.ContainsItem(center, out float d) && d < distance)
+                    {
+                        best = drawer;
+                        distance = d;
+                    }
+                if (best != null) prop.transform.SetParent(best.transform, true);
+            }
+        }
+
+        private static void AddFrontDoorGlass(Transform door, Bounds bounds, bool alongX)
+        {
+            var shader = Resources.Load<Shader>("PartyQuestFrostedGlass");
+            if (shader == null) return;
+            var glass = new GameObject("Frosted entry glass");
+            glass.transform.SetParent(door, false);
+            var mesh = new Mesh { name = "Entry glass" };
+            const int segments = 48;
+            var vertices = new Vector3[segments + 1];
+            var uv = new Vector2[segments + 1];
+            var triangles = new int[segments * 3];
+            Vector3 center = bounds.center;
+            center.y = bounds.min.y + bounds.size.y * 0.61f;
+            vertices[0] = center;
+            uv[0] = new Vector2(0.5f, 0.5f);
+            for (int i = 0; i < segments; i++)
+            {
+                float a = i * Mathf.PI * 2 / segments;
+                float x = Mathf.Cos(a), y = Mathf.Sin(a);
+                var point = center;
+                point.y += y * bounds.size.y * 0.25f;
+                if (alongX) point.x += x * bounds.size.x * 0.22f;
+                else point.z += x * bounds.size.z * 0.22f;
+                vertices[i + 1] = point;
+                uv[i + 1] = new Vector2(x, y) * 0.5f + Vector2.one * 0.5f;
+                triangles[i * 3] = 0;
+                triangles[i * 3 + 1] = i + 1;
+                triangles[i * 3 + 2] = (i + 1) % segments + 1;
+            }
+            mesh.vertices = vertices; mesh.uv = uv; mesh.triangles = triangles;
+            mesh.RecalculateNormals(); mesh.RecalculateBounds();
+            glass.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var material = new Material(shader);
+            glass.AddComponent<MeshRenderer>().sharedMaterial = material;
+            var collider = glass.AddComponent<BoxCollider>();
+            collider.center = center;
+            collider.size = alongX
+                ? new Vector3(bounds.size.x * 0.44f, bounds.size.y * 0.5f, 0.012f)
+                : new Vector3(0.012f, bounds.size.y * 0.5f, bounds.size.z * 0.44f);
+            glass.AddComponent<DoorGlassLifetime>().Initialize(mesh, material);
         }
 
         private static void ConfigureSlider(Transform parent, GameObject panel, GameObject glass, float centerX, float centerZ, Vector3 opening)
@@ -483,7 +569,7 @@ namespace PartyQuest
         private static bool CanPickUp(string name)
         {
             name = name.ToLowerInvariant();
-            return name.StartsWith("cup") || name.StartsWith("plate") || name.StartsWith("apple_prefab") ||
+            return name.StartsWith("fridgefood_") || name.StartsWith("cup") || name.StartsWith("plate") || name.StartsWith("apple_prefab") ||
                 name.StartsWith("pear_prefab") || name.StartsWith("banana_prefab") || name.StartsWith("canned0") ||
                 name.StartsWith("cereal") || name.StartsWith("coffee01container") || name.StartsWith("pencil") ||
                 name == "pen" || name == "pot";

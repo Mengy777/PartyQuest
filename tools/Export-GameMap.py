@@ -123,6 +123,7 @@ def export(data, output):
         dining.append(data, stage / "house.bytes")
         importlib.import_module("Export-OpenableDoors").append(data, stage / "house.bytes")
         importlib.import_module("Export-OpenableDrawers").append(data, stage / "house.bytes")
+        importlib.import_module("Export-FridgeContents").append(data, stage / "house.bytes")
         foliage = importlib.import_module("Trim-GroundFoliage")
         foliage.trim(stage / "house.bytes")
         importlib.import_module("Fix-DecalMaterials").apply(stage / "house.bytes")

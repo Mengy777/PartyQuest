@@ -32,6 +32,7 @@ namespace PartyQuest
         private TextMesh interactionHint;
         private ComfortVignette vignette;
         private float snapPulse;
+        private CharacterRig avatar;
 
         private void Awake()
         {
@@ -47,7 +48,7 @@ namespace PartyQuest
             head.SetParent(transform, false);
             head.localPosition = new Vector3(0, 1.65f, 0);
             var camera = head.gameObject.AddComponent<Camera>();
-            camera.nearClipPlane = 0.06f;
+            camera.nearClipPlane = 0.09f;
             camera.farClipPlane = 70f;
             camera.clearFlags = CameraClearFlags.Skybox;
             head.gameObject.AddComponent<AudioListener>();
@@ -73,6 +74,12 @@ namespace PartyQuest
             mapMenuAction = Action("Map selection", "<XRController>{LeftHand}/secondaryButton", InputActionType.Button);
             left = new Hand(this, "LeftHand");
             right = new Hand(this, "RightHand");
+            var library = FindFirstObjectByType<CharacterLibrary>();
+            if (library != null)
+            {
+                avatar = library.Create("playermale", transform, true);
+                if (avatar != null) avatar.transform.localScale = Vector3.one * 0.98f;
+            }
             foreach (var action in actions) action.Enable();
             SetTrackingOrigin();
             Application.onBeforeRender += UpdateTrackedPoses;
@@ -102,12 +109,42 @@ namespace PartyQuest
         private void UpdateTrackedPoses()
         {
             if (!InXR) return;
-            head.localPosition = headPosition.ReadValue<Vector3>() + Vector3.up * originHeight;
+            var device = UnityEngine.XR.InputDevices.GetDeviceAtXRNode(XRNode.Head);
+            var position = headPosition.ReadValue<Vector3>();
+            if (device.TryGetFeatureValue(UnityEngine.XR.CommonUsages.centerEyePosition, out Vector3 eyePosition) && eyePosition.y > 0.5f)
+                position = eyePosition;
+            else if (device.TryGetFeatureValue(UnityEngine.XR.CommonUsages.devicePosition, out Vector3 devicePosition) && devicePosition.y > 0.5f)
+                position = devicePosition;
+            // Some runtimes report a zero pose briefly while tracking starts.
+            // Preserve the last valid eye position during that interval.
+            if (position.sqrMagnitude > 0.0001f && position.y + originHeight > 0.75f)
+                head.localPosition = position + Vector3.up * originHeight;
             var rotation = headRotation.ReadValue<Quaternion>();
+            if (device.TryGetFeatureValue(UnityEngine.XR.CommonUsages.centerEyeRotation, out Quaternion eyeRotation)) rotation = eyeRotation;
+            else if (device.TryGetFeatureValue(UnityEngine.XR.CommonUsages.deviceRotation, out Quaternion deviceRotation)) rotation = deviceRotation;
             if (Quaternion.Dot(rotation, rotation) > 0.1f) head.localRotation = rotation;
             left?.UpdatePose(originHeight);
             right?.UpdatePose(originHeight);
+            AlignAvatar();
         }
+
+        private void AlignAvatar()
+        {
+            if (avatar == null || head == null) return;
+            var targetYaw = Quaternion.Euler(0, head.localEulerAngles.y, 0);
+            float difference = Quaternion.Angle(avatar.transform.localRotation, targetYaw);
+            if (difference > 35f)
+                avatar.transform.localRotation = Quaternion.RotateTowards(avatar.transform.localRotation,
+                    targetYaw, Mathf.Max(0f, Time.deltaTime) * 120f);
+            float scale = Mathf.Clamp(head.localPosition.y / 1.685f, 0.75f, 1.18f);
+            avatar.transform.localScale = Vector3.one * scale;
+            // The eye is in front of the head and the torso is behind it.
+            // This keeps the camera clear of the shirt as the player turns.
+            var back = avatar.transform.localRotation * Vector3.forward * (0.14f * scale);
+            avatar.transform.localPosition = new Vector3(head.localPosition.x, 0, head.localPosition.z) - back;
+        }
+
+        private void LateUpdate() => AlignAvatar();
 
         private void Update()
         {
@@ -244,6 +281,10 @@ namespace PartyQuest
 
         private void MovePlayer(Vector2 input, Vector3 forward)
         {
+            if (avatar != null)
+            {
+                avatar.SetMotion(input, left.Pose, right.Pose, InXR);
+            }
             forward = Vector3.ProjectOnPlane(forward, Vector3.up).normalized;
             var rightVector = Vector3.Cross(Vector3.up, forward);
             var horizontal = Vector3.ClampMagnitude(forward * input.y + rightVector * input.x, 1) * ComfortSettings.MoveSpeed;
@@ -296,7 +337,6 @@ namespace PartyQuest
             private readonly InputAction grip;
             private readonly InputAction trigger;
             private readonly InputAction thumb;
-            private readonly ProceduralHand visual;
             private readonly GameObject beam;
             private readonly GameObject marker;
             private readonly bool canTeleport;
@@ -317,8 +357,6 @@ namespace PartyQuest
                 thumb = player.Action(hand + " thumb", path + "primaryButton");
                 Pose = new GameObject(hand).transform;
                 Pose.SetParent(player.transform, false);
-                visual = new ProceduralHand(Pose, hand == "RightHand");
-                visual.Root.SetActive(false);
                 canTeleport = hand == "RightHand";
                 node = canTeleport ? XRNode.RightHand : XRNode.LeftHand;
                 beam = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -337,7 +375,6 @@ namespace PartyQuest
 
             public void UpdatePose(float height)
             {
-                visual.Root.SetActive(true);
                 Pose.localPosition = position.ReadValue<Vector3>() + Vector3.up * height;
                 var q = rotation.ReadValue<Quaternion>();
                 if (Quaternion.Dot(q, q) > 0.1f) Pose.localRotation = q;
@@ -346,8 +383,6 @@ namespace PartyQuest
             public void Tick(MapSelectionMenu menu)
             {
                 UpdatePointer();
-                visual.SetPose(grip.ReadValue<float>(), trigger.ReadValue<float>(),
-                    thumb.ReadValue<float>(), Time.deltaTime);
                 bool pressing = trigger.ReadValue<float>() > 0.7f;
                 if (menu.IsOpen)
                 {
@@ -412,7 +447,6 @@ namespace PartyQuest
             public void Dispose()
             {
                 if (held != null) held.Release(Vector3.zero);
-                visual.Dispose();
                 if (beam != null)
                 {
                     UnityEngine.Object.Destroy(beam.GetComponent<Renderer>().sharedMaterial);

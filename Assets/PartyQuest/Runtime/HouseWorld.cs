@@ -59,6 +59,12 @@ namespace PartyQuest
                 }
             }
 
+            CharacterLibrary characters = null;
+            if (loaded)
+            {
+                characters = gameObject.AddComponent<CharacterLibrary>();
+                characters.Initialize();
+            }
             var player = new GameObject("XR Player");
             player.transform.SetPositionAndRotation(spawn, facing);
             player.AddComponent<QuestPlayer>();
@@ -123,6 +129,21 @@ namespace PartyQuest
             closedPosition = transform.localPosition;
             slideOffset = offset;
         }
+        public bool ContainsItem(Vector3 worldPoint, out float distance)
+        {
+            distance = float.MaxValue;
+            if (!sliding) return false;
+            var filter = GetComponent<MeshFilter>();
+            if (filter == null || filter.sharedMesh == null) return false;
+            var bounds = filter.sharedMesh.bounds;
+            // The drawer body extends behind its front panel.
+            bounds.Encapsulate(bounds.center - slideOffset.normalized * 0.38f);
+            bounds.Expand(new Vector3(0.06f, 0.12f, 0.06f));
+            var local = transform.InverseTransformPoint(worldPoint);
+            if (!bounds.Contains(local)) return false;
+            distance = (local - bounds.center).sqrMagnitude;
+            return true;
+        }
         public void Toggle() { open = !open; }
         private void Update() => Advance(Time.deltaTime);
 
@@ -146,6 +167,9 @@ namespace PartyQuest
         private bool held;
         private Vector3 homePosition;
         private Quaternion homeRotation;
+        private Transform homeParent;
+        private Vector3 homeLocalPosition;
+        private Quaternion homeLocalRotation;
         public bool IsHeld => held;
         private bool hasGripRotation;
         private Quaternion gripRotation;
@@ -157,11 +181,21 @@ namespace PartyQuest
             homeRotation = transform.rotation;
         }
 
+        public void AttachTo(Transform container)
+        {
+            transform.SetParent(container, true);
+            homeParent = container;
+            homeLocalPosition = transform.localPosition;
+            homeLocalRotation = transform.localRotation;
+            body.isKinematic = true;
+        }
+
         public bool TryHold()
         {
             if (held) return false;
             held = true;
             hasGripRotation = false;
+            transform.SetParent(null, true);
             body.isKinematic = true;
             gameObject.layer = 2;
             return true;
@@ -192,8 +226,17 @@ namespace PartyQuest
         {
             if (held || body == null) return false;
             body.isKinematic = true;
-            body.position = homePosition;
-            body.rotation = homeRotation;
+            if (homeParent != null)
+            {
+                transform.SetParent(homeParent, false);
+                transform.localPosition = homeLocalPosition;
+                transform.localRotation = homeLocalRotation;
+            }
+            else
+            {
+                body.position = homePosition;
+                body.rotation = homeRotation;
+            }
             gameObject.layer = originalLayer;
             return true;
         }

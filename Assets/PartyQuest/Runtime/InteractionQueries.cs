@@ -42,7 +42,7 @@ namespace PartyQuest
         {
             if (!Raycast(origin, direction, out var hit)) return string.Empty;
             var door = hit.collider.GetComponentInParent<DoorHinge>();
-            if (door != null) return (xr ? "Trigger: " : "E: ") + (door.IsOpen ? "Close" : "Open");
+            if (door != null) return xr ? string.Empty : (door.IsOpen ? "E: Close" : "E: Open");
             var item = hit.collider.GetComponentInParent<Grabbable>();
             return item != null && !item.IsHeld ? (xr ? "Grip: Pick up" : "F: Pick up") : string.Empty;
         }

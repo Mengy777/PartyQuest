@@ -9,7 +9,10 @@ namespace PartyQuest
     [Serializable] internal sealed class SceneMaterialData
     {
         public float[] tint, baseST, normalST, maskST, emission, emissionST, maskRemapMin, maskRemapMax, waterColor;
-        public string @base, normal, mask, emissionMap;
+        public string @base, normal, mask, emissionMap, detailNormal, iris;
+        public bool hair;
+        public float irisRadius;
+        public float[] irisInner, irisOuter;
         public float metallic, smoothness, normalScale, cutoff;
         public bool transparent, water;
         public int baseWrap, normalWrap, maskWrap, emissionWrap;
@@ -172,10 +175,23 @@ namespace PartyQuest
             material.SetVector("_EmissionST", Vector(source.emissionST));
             var baseMap = Texture(source.@base, source.baseWrap);
             var normal = Texture(source.normal, source.normalWrap);
+            var detailNormal = Texture(source.detailNormal, 0);
+            var iris = Texture(source.iris, 1);
             var mask = Texture(source.mask, source.maskWrap);
             var emission = Texture(source.emissionMap, source.emissionWrap);
             if (baseMap != null) material.SetTexture("_BaseMap", baseMap);
             if (normal != null) material.SetTexture("_NormalMap", normal);
+            if (detailNormal != null) material.SetTexture("_DetailNormalMap", detailNormal);
+            if (iris != null)
+            {
+                material.SetTexture("_IrisMap", iris);
+                material.SetFloat("_IrisRadius", Mathf.Clamp(source.irisRadius, 0.05f, 0.45f));
+                if (source.irisInner != null) material.SetVector("_IrisInner", Vector(source.irisInner));
+                if (source.irisOuter != null) material.SetVector("_IrisOuter", Vector(source.irisOuter));
+            }
+            material.SetFloat("_HasIris", iris != null ? 1 : 0);
+            material.SetFloat("_HasDetailNormal", detailNormal != null ? 1 : 0);
+            material.SetFloat("_HairSurface", source.hair ? 1 : 0);
             if (mask != null) material.SetTexture("_MaskMap", mask);
             if (emission != null) material.SetTexture("_EmissionMap", emission);
             material.SetFloat("_HasNormal", normal != null ? 1 : 0);

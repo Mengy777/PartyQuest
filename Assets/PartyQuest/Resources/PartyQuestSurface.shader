@@ -5,6 +5,14 @@ Shader "PartyQuest/Surface"
         _Color ("Color", Color) = (1, 1, 1, 1)
         _BaseMap ("Base color", 2D) = "white" {}
         _NormalMap ("Normal", 2D) = "white" {}
+        _DetailNormalMap ("Skin detail normal", 2D) = "white" {}
+        _IrisMap ("Iris", 2D) = "white" {}
+        _HasDetailNormal ("Has skin detail", Float) = 0
+        _HasIris ("Has iris", Float) = 0
+        _HairSurface ("Hair surface", Float) = 0
+        _IrisRadius ("Iris radius", Float) = 0.15
+        _IrisInner ("Inner iris color", Vector) = (1,1,1,1)
+        _IrisOuter ("Outer iris color", Vector) = (1,1,1,1)
         _MaskMap ("Material mask", 2D) = "white" {}
         _EmissionMap ("Emission map", 2D) = "white" {}
         _BakedLight ("Baked light", 2D) = "white" {}
@@ -66,7 +74,9 @@ Shader "PartyQuest/Surface"
             #pragma multi_compile_instancing
             #include "UnityCG.cginc"
 
-            sampler2D _BaseMap, _NormalMap, _MaskMap, _EmissionMap, _BakedLight, _BakedDirection;
+            sampler2D _BaseMap, _NormalMap, _DetailNormalMap, _IrisMap, _MaskMap, _EmissionMap, _BakedLight, _BakedDirection;
+            float _HasDetailNormal, _HasIris, _IrisRadius, _HairSurface;
+            float4 _IrisInner, _IrisOuter;
             sampler2D _OutdoorLightLow, _OutdoorLightMiddle, _OutdoorLightHigh;
             sampler3D _InteriorBacking;
             samplerCUBE _ReflectionProbe;
@@ -120,6 +130,15 @@ Shader "PartyQuest/Surface"
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
                 float4 baseColor = tex2D(_BaseMap, uvTransform(i.uv.xy, _BaseST)) * _Color;
+                if (_HasIris > 0.5)
+                {
+                    float2 irisUV = (i.uv.xy - 0.5) / max(_IrisRadius, 0.05);
+                    float radius = length(irisUV);
+                    float3 iris = tex2D(_IrisMap, irisUV * 0.5 + 0.5).rgb;
+                    iris *= lerp(_IrisInner.rgb, _IrisOuter.rgb, saturate(radius));
+                    iris *= 1 - 0.45 * smoothstep(0.82, 1.0, radius);
+                    baseColor.rgb = lerp(baseColor.rgb, iris, 1 - smoothstep(0.96, 1.02, radius));
+                }
                 if (_Cutoff > 0) clip(baseColor.a - _Cutoff);
                 float3 n = normalize(i.worldNormal);
                 if (_HasNormal > 0.5)
@@ -129,6 +148,13 @@ Shader "PartyQuest/Surface"
                     float3 mapped = tex2D(_NormalMap, uvTransform(i.uv.xy, _NormalST)).xyz * 2 - 1;
                     mapped.xy *= _NormalScale;
                     n = normalize(tangent * mapped.x + bitangent * mapped.y + n * mapped.z);
+                }
+                if (_HasDetailNormal > 0.5)
+                {
+                    float3 tangent = normalize(i.worldTangent.xyz);
+                    float3 bitangent = normalize(cross(n, tangent)) * i.worldTangent.w;
+                    float3 detail = tex2D(_DetailNormalMap, i.uv.xy * 8).xyz * 2 - 1;
+                    n = normalize(n * max(detail.z, 0.1) + (tangent * detail.x + bitangent * detail.y) * 0.18);
                 }
                 if (face < 0) n = -n;
                 // The exterior shell is the only surface behind several upper-storey
@@ -214,6 +240,13 @@ Shader "PartyQuest/Surface"
                 float3 nightTint = lerp(float3(1, 1, 1), float3(0.62, 0.73, 1.0), nightOutside);
                 float3 lit = diffuse * lerp(0.24, 0.012, nightOutside)
                     * _SurfaceExposure * _SurfaceTint.rgb * nightTint + emission;
+                if (_HairSurface > 0.5)
+                {
+                    float3 strand = normalize(cross(n, i.worldTangent.xyz)) * i.worldTangent.w;
+                    float sheen = pow(saturate(1 - abs(dot(strand, halfDir))), 24);
+                    lit += baseColor.rgb * sheen * 0.09;
+                }
+                if (_HasIris > 0.5) lit += spec * 0.10;
                 if (_LaundryPlaster > 0.5)
                 {
                     float3 p = i.worldPosition;

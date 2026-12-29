@@ -144,7 +144,7 @@ def main():
                 with src.open(info) as fi, dst.open(info, "w") as fo:
                     shutil.copyfileobj(fi, fo, 1024 * 1024)
         for file in sorted(data.rglob("*")):
-            if file.is_file():
+            if file.is_file() and not file.name.endswith(".tmp"):
                 name = "assets/bin/Data/" + file.relative_to(data).as_posix()
                 print("Packing", name, flush=True)
                 dst.write(file, name, compress_type=zipfile.ZIP_STORED if file.suffix == ".unity3d" else zipfile.ZIP_DEFLATED)

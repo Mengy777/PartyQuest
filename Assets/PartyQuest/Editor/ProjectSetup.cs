@@ -46,7 +46,7 @@ namespace PartyQuest.Editor
             PlayerSettings.companyName = "PartyQuest";
             PlayerSettings.productName = "PartyQuest";
             PlayerSettings.bundleVersion = "PartyQuest";
-            PlayerSettings.Android.bundleVersionCode = 9;
+            PlayerSettings.Android.bundleVersionCode = 12;
             PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "org.partyquest.vr");
             PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
@@ -169,7 +169,7 @@ namespace PartyQuest.Editor
                     scenes = new[] { ScenePath },
                     locationPathName = output,
                     target = BuildTarget.Android,
-                    options = BuildOptions.CompressWithLz4
+                    options = BuildOptions.CompressWithLz4 | BuildOptions.CleanBuildCache
                 });
                 if (report.summary.result != BuildResult.Succeeded)
                     throw new Exception("Quest Android project export failed.");

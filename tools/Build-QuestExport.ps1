@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)][string] $UnityPath,
-    [int] $VersionCode = 9,
+    [int] $VersionCode = 12,
     [string] $BaseApk = 'Builds/PartyQuest.apk'
 )
 $ErrorActionPreference = 'Stop'
@@ -15,6 +15,11 @@ Push-Location $PartyQuestRoot
 try {
     & python -B tools/Validate-GameMap.py
     if ($LASTEXITCODE -ne 0) { throw 'Map validation failed.' }
+    foreach ($required in @('roster.txt', 'playermale.bytes')) {
+        if (-not (Test-Path -LiteralPath "Assets/LocalGame/Resources/PartyQuestCharacters/$required" -PathType Leaf)) {
+            throw 'Character data is missing. Run tools/Export-Characters.py with the local game data first.'
+        }
+    }
     if (-not (Test-Path -LiteralPath $BaseApk -PathType Leaf)) { throw 'The compatible APK shell is missing.' }
     $arguments = @('-batchmode','-nographics','-quit','-buildTarget','Android',
         '-projectPath', ('"' + $PartyQuestRoot + '"'),
