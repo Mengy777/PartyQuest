@@ -14,7 +14,7 @@ def validate(directory):
     for name in names:
         data = (directory / (name + ".bytes")).read_bytes()
         offset = 4
-        if data[:4] != b"PQC1":
+        if data[:4] not in (b"PQC1", b"PQC2", b"PQC3"):
             raise ValueError(name + ": invalid header")
 
         def unpack(fmt):

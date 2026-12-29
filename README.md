@@ -46,6 +46,8 @@ python -B .\tools\Install-CharacterRepairs.py '.\.cache\character-repairs-new' -
 
 Каталоги подготовки и резервной копии должны быть новыми. Метод Unity `PartyQuest.Editor.CharacterQualityCheck.ReviewRepairs` проверяет и сохраняет два ракурса только восстановленных моделей в `References/CharacterReview/Corrected`. Локальные игровые ресурсы и рендеры не включаются в Git.
 
+Для последующих исправлений посадки одежды и текстур рук используется параметр `--followup`. Он ограничивает экспорт последним списком проблемных моделей. Установка выполняется той же командой `Install-CharacterRepairs.py` с новой папкой резервной копии. Метод `PartyQuest.Editor.CharacterQualityCheck.ReviewFollowup` сохраняет только эти модели в `References/CharacterReview/Followup`.
+
 Экспорт выравнивает мебель второго этажа по полу и переносит вместе с ней предметы, найденные на её поверхностях.
 
 Проверка расстановки небольших предметов запускается командой `python -B .\tools\Audit-ObjectPlacement.py`. Отчёт с исходными координатами, поправками и результатами проверки опоры сохраняется в `.cache/coverage/object-placement.json`. Лучевые пробы отмечают возможные проблемы, которые требуют визуальной проверки.

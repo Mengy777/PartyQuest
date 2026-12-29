@@ -24,9 +24,13 @@ def install(stage, destination, backup):
         raise ValueError("The destination material library changed since staging.")
     if (stage / "roster.txt").read_text(encoding="utf8") != (destination / "roster.txt").read_text(encoding="utf8"):
         raise ValueError("Roster changed since staging.")
-    for name in NAMES:
+    names_file = stage / "repair-names.txt"
+    names = tuple(names_file.read_text(encoding="ascii").splitlines()) if names_file.exists() else NAMES
+    if not names or len(set(names)) != len(names) or not set(names).issubset(NAMES):
+        raise ValueError("Invalid repair selection")
+    for name in names:
         data = (stage / (name + ".bytes")).read_bytes()
-        if len(data) < 6 or data[:4] != b"PQC2" or not struct.unpack_from("<H", data, 4)[0]:
+        if len(data) < 6 or data[:4] not in (b"PQC2", b"PQC3") or not struct.unpack_from("<H", data, 4)[0]:
             raise ValueError("Invalid repaired rig: " + name)
     textures = list((stage / "Textures").glob("*.png"))
     for texture in textures:
@@ -36,16 +40,16 @@ def install(stage, destination, backup):
     if backup.exists():
         raise ValueError("Choose a new backup directory.")
     backup.mkdir(parents=True)
-    for filename in ["materials.json"] + [name + ".bytes" for name in NAMES]:
+    for filename in ["materials.json"] + [name + ".bytes" for name in names]:
         shutil.copy2(destination / filename, backup / filename)
     for texture in textures:
         target = destination / "Textures" / texture.name
         if not target.exists():
             shutil.copy2(texture, target)
-    for name in NAMES:
+    for name in names:
         shutil.copy2(stage / (name + ".bytes"), destination / (name + ".bytes"))
     shutil.copy2(stage / "materials.json", destination / "materials.json")
-    print("Installed", len(NAMES), "repaired rigs; backup:", backup)
+    print("Installed", len(names), "repaired rigs; backup:", backup)
 
 
 if __name__ == "__main__":

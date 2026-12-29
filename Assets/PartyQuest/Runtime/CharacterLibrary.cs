@@ -121,13 +121,13 @@ namespace PartyQuest
             using (var reader = new BinaryReader(new MemoryStream(bytes)))
             {
                 string format = Encoding.ASCII.GetString(reader.ReadBytes(4));
-                if (format != "PQC1" && format != "PQC2")
+                if (format != "PQC1" && format != "PQC2" && format != "PQC3")
                     throw new InvalidDataException("Invalid character data.");
                 var root = new GameObject(name);
                 root.transform.SetParent(parent, false);
                 var rig = root.AddComponent<CharacterRig>();
                 rig.firstPerson = firstPerson;
-                rig.RestoredSkin = format == "PQC2";
+                rig.RestoredSkin = format == "PQC2" || format == "PQC3";
                 try
                 {
                     int count = reader.ReadUInt16();

@@ -170,14 +170,29 @@ namespace PartyQuest.Editor
             "playerfemale", "rachael", "stephanie", "vickie", "lizkatz", "dojacat"
         };
 
+        private static readonly string[] FollowupNames = {
+            "amy", "arin", "ashley", "brittney", "dojacat", "leah", "lety", "lizkatz",
+            "rachael", "stephanie", "vickie"
+        };
+
         public static void ReviewRepairs()
+        {
+            ReviewSelected(RepairNames, "References/CharacterReview/Corrected");
+        }
+
+        public static void ReviewFollowup()
+        {
+            ReviewSelected(FollowupNames, "References/CharacterReview/Followup");
+        }
+
+        private static void ReviewSelected(string[] names, string destination)
         {
             var root = new GameObject("Character repair checks");
             var library = root.AddComponent<CharacterLibrary>();
             library.Initialize(false);
             try
             {
-                foreach (string name in RepairNames)
+                foreach (string name in names)
                 {
                     var rig = library.Create(name, root.transform, false);
                     if (rig == null || !rig.RestoredSkin) throw new InvalidOperationException("Unrepaired " + name);
@@ -229,8 +244,8 @@ namespace PartyQuest.Editor
                 }
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
-            CaptureIndividuals(RepairNames, "References/CharacterReview/Corrected");
-            Debug.Log("PartyQuest character repairs reviewed: " + RepairNames.Length);
+            CaptureIndividuals(names, destination);
+            Debug.Log("PartyQuest character repairs reviewed: " + names.Length);
         }
 
         private static void CaptureIndividuals(string[] names, string destination)
