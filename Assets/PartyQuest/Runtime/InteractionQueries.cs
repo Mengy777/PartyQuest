@@ -23,7 +23,7 @@ namespace PartyQuest
             return Raycast(origin, direction, out var hit) ? hit.collider.GetComponentInParent<Grabbable>() : null;
         }
 
-        public static Grabbable NearestItem(Vector3 position, float radius)
+        public static Grabbable NearestItem(Vector3 position, float radius, PhysicalHandDriver hand = null)
         {
             int count = Physics.OverlapSphereNonAlloc(position, radius, Nearby, ~4, QueryTriggerInteraction.Ignore);
             Grabbable nearest = null;
@@ -31,9 +31,14 @@ namespace PartyQuest
             for (int i = 0; i < count; i++)
             {
                 var item = Nearby[i].GetComponentInParent<Grabbable>();
-                if (item == null || item.IsHeld) continue;
-                float distance = (Nearby[i].ClosestPoint(position) - position).sqrMagnitude;
-                if (distance < best) { best = distance; nearest = item; }
+                if (item == null || (item.IsHeld && (hand == null || !item.CanJoin(hand)))) continue;
+                Vector3 delta = Nearby[i].ClosestPoint(position) - position;
+                float distance = delta.sqrMagnitude;
+                if (distance >= best) continue;
+                if (distance > 0.000225f && Physics.Raycast(position, delta.normalized, out var obstruction,
+                    Mathf.Sqrt(distance) + 0.005f, ~4, QueryTriggerInteraction.Ignore)
+                    && obstruction.collider.GetComponentInParent<Grabbable>() != item) continue;
+                best = distance; nearest = item;
             }
             return nearest;
         }

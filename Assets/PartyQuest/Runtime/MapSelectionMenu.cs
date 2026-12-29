@@ -16,7 +16,9 @@ namespace PartyQuest
         private Collider speedButton, turnButton, teleportButton, vignetteButton, resetButton;
         private HouseWorld world;
         private Transform menuHead;
-        private bool settingsPage;
+        private bool settingsPage, calibrationPage, calibrateLeft = true, calibrateRotation;
+        private int calibrationAxis;
+        private Collider calibrationButton, sideButton, modeButton, axisButton, minusButton, plusButton, defaultsButton;
         private string status = "";
         private Font font;
         private Material textMaterial;
@@ -65,6 +67,26 @@ namespace PartyQuest
             var accent = CreateMaterial(new Color(0.15f, 0.70f, 0.61f));
             textMaterial = CreateMaterial(Color.white, true);
             Box("Panel", Vector3.zero, new Vector3(1.38f, 1.08f, 0.035f), panel);
+            if (calibrationPage)
+            {
+                Label("Wrist calibration", new Vector3(0, 0.425f, -0.023f), 1.10f, 0.065f, Color.white);
+                Box("Divider", new Vector3(0, 0.345f, -0.025f), new Vector3(1.12f, 0.006f, 0.005f), accent);
+                sideButton = Button("Hand: " + (calibrateLeft ? "Left" : "Right"), 0.27f, 1.12f, normal, Color.white, 0.10f);
+                modeButton = Button("Adjust: " + (calibrateRotation ? "Rotation" : "Position"), 0.15f, 1.12f, normal, Color.white, 0.10f);
+                var calibration = WristCalibration.Load(calibrateLeft);
+                Vector3 value = calibrateRotation ? calibration.euler : calibration.position * 1000f;
+                float component = value[calibrationAxis];
+                axisButton = Button("Axis " + "XYZ"[calibrationAxis] + ": " + component.ToString("F1") +
+                    (calibrateRotation ? " deg" : " mm"), 0.03f, 1.12f, normal, Color.white, 0.10f);
+                minusButton = Button("Decrease", -0.09f, 0.52f, normal, Color.white, 0.10f, -0.29f);
+                plusButton = Button("Increase", -0.09f, 0.52f, normal, Color.white, 0.10f, 0.29f);
+                defaultsButton = Button("Restore defaults", -0.21f, 1.12f, normal, Color.white, 0.10f);
+                Label("Select axis to cycle", new Vector3(0, -0.30f, -0.024f), 1.10f, 0.038f, Color.white);
+                backButton = Button("Back", -0.44f, 0.48f, normal, Color.white, 0.095f, -0.29f);
+                closeButton = Button("Close", -0.44f, 0.48f, normal, Color.white, 0.095f, 0.29f);
+                RebuildLabels();
+                return;
+            }
             if (settingsPage)
             {
                 Label("Comfort settings", new Vector3(0, 0.425f, -0.023f), 1.10f, 0.065f, Color.white);
@@ -74,7 +96,8 @@ namespace PartyQuest
                 teleportButton = Button("Teleport: " + ComfortSettings.TeleportLabel, 0.03f, 1.12f, normal, Color.white, 0.10f);
                 vignetteButton = Button("Comfort vignette: " + ComfortSettings.VignetteLabel, -0.09f, 1.12f, normal, Color.white, 0.10f);
                 resetButton = Button("Reset loose items", -0.21f, 1.12f, normal, Color.white, 0.10f);
-                Label(status, new Vector3(0, -0.30f, -0.024f), 1.10f, 0.038f, new Color(0.72f, 0.80f, 0.85f));
+                calibrationButton = Button("Wrist calibration", -0.33f, 1.12f, normal, Color.white, 0.10f);
+                Label(status, new Vector3(0, -0.385f, -0.024f), 1.10f, 0.038f, new Color(0.72f, 0.80f, 0.85f));
                 backButton = Button("Back", -0.44f, 0.48f, normal, Color.white, 0.095f, -0.29f);
                 closeButton = Button("Close", -0.44f, 0.48f, normal, Color.white, 0.095f, 0.29f);
                 RebuildLabels();
@@ -162,6 +185,29 @@ namespace PartyQuest
             if (!IsOpen || world == null ||
                 !Physics.Raycast(origin, direction, out var hit, 5f, ~4, QueryTriggerInteraction.Ignore)) return;
             if (hit.collider == closeButton) { Close(); return; }
+            if (calibrationPage)
+            {
+                if (hit.collider == backButton) { calibrationPage = false; RebuildPage(); return; }
+                if (hit.collider == sideButton) calibrateLeft = !calibrateLeft;
+                else if (hit.collider == modeButton) calibrateRotation = !calibrateRotation;
+                else if (hit.collider == axisButton) calibrationAxis = (calibrationAxis + 1) % 3;
+                else if (hit.collider == minusButton || hit.collider == plusButton || hit.collider == defaultsButton)
+                {
+                    var c = WristCalibration.Load(calibrateLeft);
+                    if (hit.collider == defaultsButton) c = WristCalibration.Default(calibrateLeft);
+                    else
+                    {
+                        float sign = hit.collider == plusButton ? 1f : -1f;
+                        if (calibrateRotation) { var v = c.euler; v[calibrationAxis] += sign * 5f; c.euler = v; }
+                        else { var v = c.position; v[calibrationAxis] = Mathf.Clamp(v[calibrationAxis] + sign * 0.005f, -0.25f, 0.25f); c.position = v; }
+                    }
+                    var player = Object.FindFirstObjectByType<QuestPlayer>();
+                    if (player != null) player.SetWristCalibration(calibrateLeft, c);
+                    else c.Save(calibrateLeft);
+                }
+                else return;
+                RebuildPage(); return;
+            }
             if (settingsPage)
             {
                 if (hit.collider == backButton) { settingsPage = false; status = ""; }
@@ -169,6 +215,7 @@ namespace PartyQuest
                 else if (hit.collider == turnButton) ComfortSettings.CycleTurn();
                 else if (hit.collider == teleportButton) ComfortSettings.ToggleTeleport();
                 else if (hit.collider == vignetteButton) ComfortSettings.ToggleVignette();
+                else if (hit.collider == calibrationButton) { calibrationPage = true; RebuildPage(); return; }
                 else if (hit.collider == resetButton) status = "Returned items: " + InteractionQueries.ResetLooseItems();
                 else return;
                 RebuildPage();
@@ -205,6 +252,7 @@ namespace PartyQuest
             world = null;
             menuHead = null;
             settingsPage = false;
+            calibrationPage = false;
             status = "";
         }
 

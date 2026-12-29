@@ -81,11 +81,28 @@ namespace PartyQuest
         private Quaternion[] rest;
         private readonly List<Mesh> meshes = new List<Mesh>();
         private Transform leftArm, leftForearm, leftHand, rightArm, rightForearm, rightHand;
+        private Transform leftCollar, rightCollar, abdomen, chest;
+        private readonly Dictionary<Transform, int> boneIndices = new Dictionary<Transform, int>();
+        private readonly List<FingerJoint> fingers = new List<FingerJoint>();
+        private Quaternion leftHandBasis, rightHandBasis;
+        private Vector3 leftForeDorsal, rightForeDorsal, leftUpperDorsal, rightUpperDorsal,
+            leftCollarPosition, rightCollarPosition;
+        private Vector2 leftCurl, rightCurl;
+        private float leftThumb, rightThumb;
+
+        private struct FingerJoint
+        {
+            public Transform bone;
+            public Vector3 axis;
+            public Quaternion rotation;
+            public bool left;
+            public int finger, joint;
+        }
         private Transform leftThigh, rightThigh, leftShin, rightShin;
         private Transform leftTarget, rightTarget;
         private Vector2 movement;
         private bool firstPerson, tracked;
-        private float phase;
+        private float phase, lastStride;
 
         private static string ReadName(BinaryReader reader)
         {
@@ -233,6 +250,53 @@ namespace PartyQuest
             leftThigh = Bone("lThighBend", "lThigh", "LeftUpLeg");
             rightThigh = Bone("rThighBend", "rThigh", "RightUpLeg");
             leftShin = Bone("lShin", "LeftLeg"); rightShin = Bone("rShin", "RightLeg");
+            leftCollar = Bone("lCollar"); rightCollar = Bone("rCollar");
+            abdomen = Bone("abdomen2"); chest = Bone("chest");
+            for (int i = 0; i < bones.Length; i++) boneIndices[bones[i]] = i;
+            if (leftCollar != null) leftCollarPosition = leftCollar.localPosition;
+            if (rightCollar != null) rightCollarPosition = rightCollar.localPosition;
+            ConfigureHand(true, leftHand, leftForearm, leftArm, out leftHandBasis, out leftForeDorsal, out leftUpperDorsal);
+            ConfigureHand(false, rightHand, rightForearm, rightArm, out rightHandBasis, out rightForeDorsal, out rightUpperDorsal);
+        }
+
+        private void ConfigureHand(bool left, Transform hand, Transform fore, Transform upper,
+            out Quaternion basis, out Vector3 foreDorsal, out Vector3 upperDorsal)
+        {
+            basis = Quaternion.identity; foreDorsal = upperDorsal = Vector3.up;
+            if (hand == null || fore == null) return;
+            string side = left ? "l" : "r";
+            var index = Bone(side + "Index1");
+            var middle = Bone(side + "Mid1");
+            var pinky = Bone(side + "Pinky1");
+            if (index == null || middle == null || pinky == null)
+            {
+                Debug.LogWarning("PartyQuest: incomplete finger skeleton on " + side);
+                return;
+            }
+            Vector3 forward = (middle.position - hand.position).normalized;
+            Vector3 dorsal = Vector3.Cross(forward, index.position - pinky.position).normalized * (left ? 1f : -1f);
+            if (dorsal.sqrMagnitude < 0.5f) return;
+            Quaternion frame = Quaternion.LookRotation(forward, dorsal);
+            basis = Quaternion.Inverse(hand.rotation) * frame;
+            foreDorsal = fore.InverseTransformDirection(dorsal);
+            if (upper != null) upperDorsal = upper.InverseTransformDirection(dorsal);
+            string[] names = { "Thumb", "Index", "Mid", "Ring", "Pinky" };
+            for (int f = 0; f < names.Length; f++)
+            {
+                for (int j = 1; j <= 3; j++)
+                {
+                    Transform bone = Bone(side + names[f] + j);
+                    if (bone == null) continue;
+                    Transform next = j < 3 ? Bone(side + names[f] + (j + 1)) : null;
+                    Vector3 direction = next != null ? next.position - bone.position
+                        : (bone.parent != null ? bone.position - bone.parent.position : forward);
+                    Vector3 curl = f == 0 ? (pinky.position - bone.position).normalized - dorsal * 0.6f : -dorsal;
+                    Vector3 axis = Vector3.Cross(direction, curl).normalized;
+                    if (axis.sqrMagnitude < 0.5f) continue;
+                    fingers.Add(new FingerJoint { bone = bone, axis = bone.InverseTransformDirection(axis),
+                        rotation = bone.localRotation, left = left, finger = f, joint = j });
+                }
+            }
         }
 
         public void SetMotion(Vector2 input, Transform left, Transform right, bool useTracking)
@@ -240,11 +304,20 @@ namespace PartyQuest
             movement = input; leftTarget = left; rightTarget = right; tracked = useTracking;
         }
 
+        public void SetHandTargets(Transform left, Transform right)
+        {
+            leftTarget = left; rightTarget = right; tracked = true;
+        }
+
+        public void SetFingers(bool left, float grip, float trigger, float thumb)
+        {
+            if (left) { leftCurl = new Vector2(grip, trigger); leftThumb = thumb; }
+            else { rightCurl = new Vector2(grip, trigger); rightThumb = thumb; }
+        }
+
         private void ResetBone(Transform bone)
         {
-            if (bone == null) return;
-            int i = Array.IndexOf(bones, bone);
-            if (i >= 0) bone.localRotation = rest[i];
+            if (bone != null && boneIndices.TryGetValue(bone, out int i)) bone.localRotation = rest[i];
         }
 
         private static void Aim(Transform joint, Transform child, Vector3 target)
@@ -255,7 +328,8 @@ namespace PartyQuest
                 joint.rotation = Quaternion.FromToRotation(from, to) * joint.rotation;
         }
 
-        private void Arm(Transform upper, Transform fore, Transform hand, Transform target)
+        private void Arm(bool left, Transform collar, Transform upper, Transform fore,
+            Transform hand, Transform target, Quaternion basis, Vector3 foreDorsal, Vector3 upperDorsal)
         {
             if (upper == null || fore == null || hand == null) return;
             Vector3 shoulder = upper.position;
@@ -271,20 +345,104 @@ namespace PartyQuest
             Vector3 delta = target.position - shoulder;
             if (a < 0.001f || b < 0.001f || delta.sqrMagnitude < 0.00001f) return;
             Vector3 dir = delta.normalized;
+            if (collar != null)
+            {
+                // A small clavicle translation represents shoulder protraction.
+                float reach = Mathf.Max(0f, delta.magnitude - (a + b) * 0.88f);
+                collar.position += dir * Mathf.Min(0.085f, reach * 0.45f);
+                shoulder = upper.position;
+                delta = target.position - shoulder;
+                dir = delta.normalized;
+            }
             float d = Mathf.Clamp(delta.magnitude, Mathf.Abs(a - b) + 0.001f, a + b - 0.001f);
-            Vector3 pole = Vector3.ProjectOnPlane(-transform.forward - transform.up * 0.4f, dir).normalized;
+            Vector3 sideDir = transform.right * (left ? -1f : 1f);
+            Vector3 pole = HandMath.Pole(dir, -transform.forward - transform.up * 0.4f + sideDir * 0.2f,
+                sideDir - transform.up);
             float along = (a * a - b * b + d * d) / (2 * d);
             float height = Mathf.Sqrt(Mathf.Max(0, a * a - along * along));
+            // Swivel the elbow around the shoulder-to-wrist axis when the wrist
+            // would otherwise bend sharply. Preserve the preferred elbow plane
+            // for ordinary poses and keep the wrist target unrestricted.
+            Vector3 foreDirection = (dir * (d - along) - pole * height).normalized;
+            float bend = Vector3.Angle(foreDirection, target.forward);
+            Vector3 ideal = Vector3.ProjectOnPlane(-target.forward, dir);
+            if (bend > 70f && ideal.sqrMagnitude > 0.001f && height > 0.001f)
+            {
+                float swivel = Vector3.SignedAngle(pole, ideal.normalized, dir);
+                pole = Quaternion.AngleAxis(Mathf.Clamp(swivel, -55f, 55f) *
+                    Mathf.Clamp01((bend - 70f) / 45f), dir) * pole;
+            }
             Aim(upper, fore, shoulder + dir * along + pole * height);
+            Vector3 upperAxis = (fore.position - upper.position).normalized;
+            Vector3 upperNormal = Vector3.ProjectOnPlane(upper.TransformDirection(upperDorsal), upperAxis);
+            Vector3 wantedNormal = Vector3.ProjectOnPlane(target.up, upperAxis);
+            if (upperNormal.sqrMagnitude > 0.001f && wantedNormal.sqrMagnitude > 0.001f)
+            {
+                float roll = Vector3.SignedAngle(upperNormal, wantedNormal, upperAxis);
+                upper.rotation = Quaternion.AngleAxis(Mathf.Clamp(roll * 0.22f, -35f, 35f), upperAxis) * upper.rotation;
+            }
             Aim(fore, hand, shoulder + dir * d);
+            // Distribute axial roll over the forearm before setting the wrist frame.
+            Vector3 limb = (hand.position - fore.position).normalized;
+            Vector3 current = Vector3.ProjectOnPlane(fore.TransformDirection(foreDorsal), limb);
+            Vector3 desired = Vector3.ProjectOnPlane(target.up, limb);
+            if (current.sqrMagnitude > 0.001f && desired.sqrMagnitude > 0.001f)
+            {
+                float twist = Vector3.SignedAngle(current, desired, limb);
+                fore.rotation = Quaternion.AngleAxis(Mathf.Clamp(twist * 0.85f, -95f, 95f), limb) * fore.rotation;
+            }
+            hand.rotation = target.rotation * Quaternion.Inverse(basis);
+        }
+
+        private void PoseFingers()
+        {
+            for (int i = 0; i < fingers.Count; i++)
+            {
+                var f = fingers[i];
+                Vector2 curl = f.left ? leftCurl : rightCurl;
+                float thumb = f.left ? leftThumb : rightThumb;
+                float amount = f.finger == 0 ? Mathf.Max(curl.x * 0.75f, thumb)
+                    : f.finger == 1 ? Mathf.Max(curl.y, curl.x * 0.65f) : curl.x;
+                float angle = (f.joint == 1 ? 52f : f.joint == 2 ? 65f : 42f) * Mathf.Clamp01(amount);
+                f.bone.localRotation = f.rotation * Quaternion.AngleAxis(angle, f.axis);
+            }
+        }
+
+        private static Vector3 ReachLean(Transform target, Transform shoulder)
+        {
+            Vector3 delta = target.position - shoulder.position;
+            return delta.normalized * Mathf.Max(0f, delta.magnitude - 0.38f);
         }
 
         private void Pose(float stride)
         {
+            ResetBone(abdomen); ResetBone(chest);
+            if (tracked && (leftTarget != null || rightTarget != null))
+            {
+                Vector3 lean = Vector3.zero;
+                int count = 0;
+                if (leftTarget != null && leftArm != null) { lean += ReachLean(leftTarget, leftArm); count++; }
+                if (rightTarget != null && rightArm != null) { lean += ReachLean(rightTarget, rightArm); count++; }
+                if (count > 0)
+                {
+                    lean /= count;
+                    float pitch = Mathf.Clamp(Vector3.Dot(lean, transform.forward) * 35f, -5f, 10f);
+                    float yaw = Mathf.Clamp(Vector3.Dot(lean, transform.right) * 45f, -12f, 12f);
+                    Quaternion turnPose = Quaternion.AngleAxis(yaw, transform.up) *
+                        Quaternion.AngleAxis(pitch, transform.right);
+                    if (abdomen != null) abdomen.rotation = Quaternion.Slerp(Quaternion.identity, turnPose, 0.4f) * abdomen.rotation;
+                    if (chest != null) chest.rotation = Quaternion.Slerp(Quaternion.identity, turnPose, 0.6f) * chest.rotation;
+                }
+            }
+            ResetBone(leftCollar); ResetBone(rightCollar);
+            if (leftCollar != null) leftCollar.localPosition = leftCollarPosition;
+            if (rightCollar != null) rightCollar.localPosition = rightCollarPosition;
             ResetBone(leftArm); ResetBone(rightArm); ResetBone(leftForearm); ResetBone(rightForearm);
+            ResetBone(leftHand); ResetBone(rightHand);
             ResetBone(leftThigh); ResetBone(rightThigh); ResetBone(leftShin); ResetBone(rightShin);
-            Arm(leftArm, leftForearm, leftHand, tracked ? leftTarget : null);
-            Arm(rightArm, rightForearm, rightHand, tracked ? rightTarget : null);
+            Arm(true, leftCollar, leftArm, leftForearm, leftHand, tracked ? leftTarget : null, leftHandBasis, leftForeDorsal, leftUpperDorsal);
+            Arm(false, rightCollar, rightArm, rightForearm, rightHand, tracked ? rightTarget : null, rightHandBasis, rightForeDorsal, rightUpperDorsal);
+            PoseFingers();
             if (leftThigh != null) leftThigh.rotation = Quaternion.AngleAxis(stride, transform.right) * leftThigh.rotation;
             if (rightThigh != null) rightThigh.rotation = Quaternion.AngleAxis(-stride, transform.right) * rightThigh.rotation;
             if (leftShin != null) leftShin.rotation = Quaternion.AngleAxis(-Mathf.Max(0, -stride) * 0.6f, transform.right) * leftShin.rotation;
@@ -293,11 +451,17 @@ namespace PartyQuest
 
         public void Stand() => Pose(0);
 
+        public void RefreshTrackedPose()
+        {
+            if (firstPerson && tracked) Pose(lastStride);
+        }
+
         private void LateUpdate()
         {
             if (!firstPerson) return;
             phase += Time.deltaTime * 8f * movement.magnitude;
-            Pose(Mathf.Sin(phase) * 25f * movement.magnitude);
+            lastStride = Mathf.Sin(phase) * 25f * movement.magnitude;
+            Pose(lastStride);
         }
 
         public void Freeze()

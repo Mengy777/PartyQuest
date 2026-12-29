@@ -173,9 +173,14 @@ namespace PartyQuest
         public bool IsHeld => held;
         private bool hasGripRotation;
         private Quaternion gripRotation;
+        private PhysicalHandDriver physicalOwner, secondaryOwner;
+        private Collider[] itemShapes;
+        private Vector3 localAnchor, secondaryAnchor;
+        private Quaternion physicalRotation;
         private void Awake()
         {
             body = GetComponent<Rigidbody>();
+            itemShapes = GetComponentsInChildren<Collider>(true);
             originalLayer = gameObject.layer;
             homePosition = transform.position;
             homeRotation = transform.rotation;
@@ -201,6 +206,126 @@ namespace PartyQuest
             return true;
         }
 
+        public bool CanJoin(PhysicalHandDriver hand) => held && physicalOwner != null
+            && secondaryOwner == null && physicalOwner != hand;
+
+        private bool OwnsHand(PhysicalHandDriver hand) => physicalOwner == hand || secondaryOwner == hand;
+
+        private Vector3 FindAnchor(PhysicalHandDriver hand)
+        {
+            Vector3 desired = hand.Body.position + hand.Body.rotation * Vector3.forward * 0.075f;
+            Vector3 anchor = body.worldCenterOfMass;
+            float best = float.MaxValue;
+            foreach (var shape in itemShapes)
+            {
+                if (shape == null || !shape.enabled || shape.isTrigger) continue;
+                Vector3 point = shape.ClosestPoint(desired);
+                float distance = (point - desired).sqrMagnitude;
+                if (distance < best) { best = distance; anchor = point; }
+            }
+            return transform.InverseTransformPoint(anchor);
+        }
+
+        public bool TryHold(PhysicalHandDriver hand)
+        {
+            if (body == null || hand == null || !hand.Tracked) return false;
+            if (held)
+            {
+                if (!CanJoin(hand)) return false;
+                secondaryOwner = hand;
+                secondaryAnchor = FindAnchor(hand);
+            }
+            else
+            {
+                held = true;
+                physicalOwner = hand;
+                transform.SetParent(null, true);
+                localAnchor = FindAnchor(hand);
+                physicalRotation = Quaternion.Inverse(hand.Body.rotation) * body.rotation;
+                body.isKinematic = false;
+                body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+                body.interpolation = RigidbodyInterpolation.Interpolate;
+                body.maxAngularVelocity = 25f;
+            }
+            IgnoreHand(hand, true);
+            hand.SetLoaded(true);
+            hand.PlayContact(0.35f);
+            return true;
+        }
+
+        public void RebaseFor(PhysicalHandDriver hand, Vector3 pivot, Quaternion rotation, Vector3 translation)
+        {
+            // Only the primary hand moves the item when both hands hold it.
+            if (physicalOwner != hand || body == null) return;
+            body.position = HandMath.RebasePoint(body.position, pivot, rotation, translation);
+            body.rotation = rotation * body.rotation;
+            body.linearVelocity = rotation * body.linearVelocity;
+            body.angularVelocity = rotation * body.angularVelocity;
+        }
+
+        public void ReleaseHand(PhysicalHandDriver hand)
+        {
+            if (hand == null || !OwnsHand(hand)) return;
+            if (secondaryOwner == null || !secondaryOwner.Tracked)
+            {
+                if (hand == secondaryOwner)
+                {
+                    secondaryOwner = null;
+                    hand.SetLoaded(false);
+                    StartCoroutine(RestoreHandCollision(hand));
+                }
+                else Release(hand.Velocity);
+                return;
+            }
+            if (hand == secondaryOwner)
+            {
+                secondaryOwner = null;
+                hand.SetLoaded(false);
+                StartCoroutine(RestoreHandCollision(hand));
+                return;
+            }
+            physicalOwner = secondaryOwner;
+            secondaryOwner = null;
+            localAnchor = secondaryAnchor;
+            physicalRotation = Quaternion.Inverse(physicalOwner.Body.rotation) * body.rotation;
+            hand.SetLoaded(false);
+            StartCoroutine(RestoreHandCollision(hand));
+        }
+
+        private void IgnoreHand(PhysicalHandDriver hand, bool ignore)
+        {
+            if (hand == null || hand.Shapes == null) return;
+            foreach (var shape in itemShapes)
+                if (shape != null)
+                    foreach (var palm in hand.Shapes)
+                        if (palm != null) Physics.IgnoreCollision(shape, palm, ignore);
+        }
+
+        private System.Collections.IEnumerator RestoreHandCollision(PhysicalHandDriver hand)
+        {
+            yield return new WaitForSeconds(0.12f);
+            while (hand != null && held && OwnsHand(hand)) yield return null;
+            while (hand != null)
+            {
+                bool overlapping = false;
+                foreach (var shape in itemShapes)
+                {
+                    if (shape == null || !shape.enabled) continue;
+                    foreach (var palm in hand.Shapes)
+                    {
+                        if (palm == null || !palm.enabled) continue;
+                        if (Physics.ComputePenetration(shape, shape.transform.position, shape.transform.rotation,
+                            palm, palm.transform.position, palm.transform.rotation, out _, out _))
+                        { overlapping = true; break; }
+                    }
+                    if (overlapping) break;
+                }
+                if (!overlapping) break;
+                yield return null;
+            }
+            IgnoreHand(hand, false);
+        }
+
         public void Follow(Transform hand, float distance = 0.14f)
         {
             if (!held) return;
@@ -217,6 +342,21 @@ namespace PartyQuest
         {
             if (!held) return;
             held = false;
+            if (physicalOwner != null)
+            {
+                var oldOwner = physicalOwner;
+                physicalOwner = null;
+                oldOwner.SetLoaded(false);
+                StartCoroutine(RestoreHandCollision(oldOwner));
+                body.angularVelocity = Vector3.ClampMagnitude(oldOwner.AngularVelocity, 12f);
+                if (secondaryOwner != null)
+                {
+                    var second = secondaryOwner;
+                    secondaryOwner = null;
+                    second.SetLoaded(false);
+                    StartCoroutine(RestoreHandCollision(second));
+                }
+            }
             gameObject.layer = originalLayer;
             body.isKinematic = false;
             body.linearVelocity = Vector3.ClampMagnitude(velocity, 6f);
@@ -225,6 +365,7 @@ namespace PartyQuest
         public bool ResetToHome()
         {
             if (held || body == null) return false;
+            body.collisionDetectionMode = CollisionDetectionMode.Discrete;
             body.isKinematic = true;
             if (homeParent != null)
             {
@@ -243,8 +384,42 @@ namespace PartyQuest
 
         private void FixedUpdate()
         {
-            if (!held && body != null && !body.isKinematic && body.position.y < -8f)
+            if (held && physicalOwner != null && physicalOwner.Tracked)
+            {
+                var hand = physicalOwner.Body;
+                Vector3 anchor = transform.TransformPoint(localAnchor);
+                Vector3 target = hand.position + hand.rotation * Vector3.forward * 0.075f;
+                Vector3 targetVelocity = hand.GetPointVelocity(target);
+                float reducedMass = 1f / (1f / body.mass + 1f / hand.mass);
+                Vector3 force = HandMath.PositionForce(target - anchor,
+                    targetVelocity - body.GetPointVelocity(anchor), reducedMass, 6f, 90f);
+                force = Vector3.ClampMagnitude(force - Physics.gravity * body.mass, 90f);
+                body.AddForceAtPosition(force, anchor, ForceMode.Force);
+                physicalOwner.ApplyReaction(-force, target);
+                body.AddTorque(HandMath.Torque(body, hand.rotation * physicalRotation,
+                    hand.angularVelocity, 5f, secondaryOwner != null ? 4f : 8f), ForceMode.Force);
+                if (secondaryOwner != null && secondaryOwner.Tracked)
+                {
+                    var second = secondaryOwner.Body;
+                    Vector3 a = transform.TransformPoint(secondaryAnchor);
+                    Vector3 t = second.position + second.rotation * Vector3.forward * 0.075f;
+                    Vector3 f = HandMath.PositionForce(t - a,
+                        second.GetPointVelocity(t) - body.GetPointVelocity(a),
+                        1f / (1f / (body.mass * 0.5f) + 1f / second.mass), 6f, 90f);
+                    body.AddForceAtPosition(f, a, ForceMode.Force);
+                    secondaryOwner.ApplyReaction(-f, t);
+                }
+                else if (secondaryOwner != null) ReleaseHand(secondaryOwner);
+            }
+            else if (held && physicalOwner != null && !physicalOwner.Tracked) ReleaseHand(physicalOwner);
+            else if (!held && body != null && !body.isKinematic && body.position.y < -8f)
                 ResetToHome();
+        }
+
+        private void OnDestroy()
+        {
+            if (physicalOwner != null) { IgnoreHand(physicalOwner, false); physicalOwner.SetLoaded(false); }
+            if (secondaryOwner != null) { IgnoreHand(secondaryOwner, false); secondaryOwner.SetLoaded(false); }
         }
     }
 }

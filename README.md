@@ -1,9 +1,12 @@
 # PartyQuest
 
+**Telegram создателя — [@BudanovPrime](https://t.me/BudanovPrime)**
+
 Неофициальный прототип окружения House Party для автономных Meta Quest 3 и 3S на Unity и OpenXR.
 
 Планы развития описаны в [ROADMAP.md](ROADMAP.md).
 Изменения карты и результаты проверок описаны в [docs/MapFidelity.md](docs/MapFidelity.md).
+Архитектура рук, аудит и статус 100 требований находятся в [docs/VRHands.md](docs/VRHands.md).
 
 ## Окружение
 

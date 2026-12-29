@@ -22,7 +22,8 @@ namespace PartyQuest.Editor
                 body.isKinematic = true;
                 var item = itemObject.AddComponent<Grabbable>();
                 // Awake is not called automatically for ordinary components in edit mode.
-                item.SendMessage("Awake");
+                typeof(Grabbable).GetMethod("Awake", System.Reflection.BindingFlags.Instance |
+                    System.Reflection.BindingFlags.NonPublic).Invoke(item, null);
                 Physics.SyncTransforms();
                 var origin = root.transform.position + Vector3.up;
                 Require(InteractionQueries.DoorAt(origin, Vector3.forward) == door, "Door ray");
