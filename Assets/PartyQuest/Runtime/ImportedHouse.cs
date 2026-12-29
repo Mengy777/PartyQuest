@@ -31,7 +31,8 @@ namespace PartyQuest
                 lifetime.appearance = appearance;
                 var staticRoot = new GameObject("Static environment");
                 staticRoot.transform.SetParent(root.transform, false);
-                GameObject frontDoorObject = null;
+                GameObject frontDoorObject = null, frontDoorGlass = null;
+                Vector3 frontDoorSourcePivot = Vector3.zero;
                 GameObject microwaveDoor = null;
                 var drawerProps = new List<GameObject>();
                 Bounds? frontFrame = null, slideFrame = null;
@@ -201,7 +202,15 @@ namespace PartyQuest
                             Array.Exists(materials, m => m.GetFloat("_CanReflect") > 0.5f))
                             SceneReflections.Apply(renderer, staticRoot.transform.InverseTransformPoint(renderer.bounds.center));
                         if (category == 1) appearance.ApplyFloorContact(renderer);
-                        if (name.Equals("FrontDoor_Door", StringComparison.OrdinalIgnoreCase)) frontDoorObject = obj;
+                        if (name.Equals("FrontDoor_Door", StringComparison.OrdinalIgnoreCase))
+                        {
+                            frontDoorObject = obj;
+                            frontDoorSourcePivot = pivot;
+                        }
+                        // This is the actual glass mesh from the source door prefab.
+                        if (category == 4 && name.Equals("Glass", StringComparison.OrdinalIgnoreCase) &&
+                            Vector3.Distance(pivot, new Vector3(0.29f, 1.63f, 5.36f)) < 0.25f)
+                            frontDoorGlass = obj;
                         if (name.Equals("FrontDoor_Post", StringComparison.OrdinalIgnoreCase)) frontFrame = mesh.bounds;
                         if (name.Equals("Door_slide", StringComparison.OrdinalIgnoreCase)) slideFrame = mesh.bounds;
                         if (name.Equals("DoorSlide_L", StringComparison.OrdinalIgnoreCase)) slideLeft = obj;
@@ -218,6 +227,7 @@ namespace PartyQuest
                             body.mass = Mathf.Clamp(mesh.bounds.size.magnitude, 0.1f, 2f);
                             body.isKinematic = true;
                             obj.AddComponent<Grabbable>();
+                            obj.AddComponent<LocalLightReceiver>();
                         }
                         else if (category == 6 && !microwaveDoorPart && !applianceDoor)
                         {
@@ -279,7 +289,19 @@ namespace PartyQuest
                     }
                 }
                 if (frontDoorObject != null && frontFrame.HasValue)
+                {
                     CloseFrontDoor(frontDoorObject, frontFrame.Value);
+                    if (frontDoorGlass != null)
+                    {
+                        // The exported glass vertices are in source scene coordinates.
+                        // Apply the same pivot, scale and rotation as the door panel.
+                        frontDoorGlass.transform.SetParent(frontDoorObject.transform, false);
+                        frontDoorGlass.transform.localPosition = -frontDoorSourcePivot;
+                        frontDoorGlass.transform.localRotation = Quaternion.identity;
+                        frontDoorGlass.transform.localScale = Vector3.one;
+                    }
+                    else Debug.LogWarning("PartyQuest: source entry glass is missing.");
+                }
                 if (slideFrame.HasValue && slideLeft != null && slideRight != null)
                 {
                     var frame = slideFrame.Value;
@@ -407,7 +429,6 @@ namespace PartyQuest
             closedPivot.y = frame.min.y + 0.01f - oriented.min.y;
             door.transform.localScale = scale;
             door.transform.localPosition = closedPivot;
-            AddFrontDoorGlass(door.transform, mesh.bounds, sourceX);
             var hinge = door.GetComponent<DoorHinge>() ?? door.AddComponent<DoorHinge>();
             hinge.SetClosedRotation(yaw);
             hinge.SetDirection(-1f);
@@ -446,48 +467,6 @@ namespace PartyQuest
                     }
                 if (best != null) prop.transform.SetParent(best.transform, true);
             }
-        }
-
-        private static void AddFrontDoorGlass(Transform door, Bounds bounds, bool alongX)
-        {
-            var shader = Resources.Load<Shader>("PartyQuestFrostedGlass");
-            if (shader == null) return;
-            var glass = new GameObject("Frosted entry glass");
-            glass.transform.SetParent(door, false);
-            var mesh = new Mesh { name = "Entry glass" };
-            const int segments = 48;
-            var vertices = new Vector3[segments + 1];
-            var uv = new Vector2[segments + 1];
-            var triangles = new int[segments * 3];
-            Vector3 center = bounds.center;
-            center.y = bounds.min.y + bounds.size.y * 0.61f;
-            vertices[0] = center;
-            uv[0] = new Vector2(0.5f, 0.5f);
-            for (int i = 0; i < segments; i++)
-            {
-                float a = i * Mathf.PI * 2 / segments;
-                float x = Mathf.Cos(a), y = Mathf.Sin(a);
-                var point = center;
-                point.y += y * bounds.size.y * 0.25f;
-                if (alongX) point.x += x * bounds.size.x * 0.22f;
-                else point.z += x * bounds.size.z * 0.22f;
-                vertices[i + 1] = point;
-                uv[i + 1] = new Vector2(x, y) * 0.5f + Vector2.one * 0.5f;
-                triangles[i * 3] = 0;
-                triangles[i * 3 + 1] = i + 1;
-                triangles[i * 3 + 2] = (i + 1) % segments + 1;
-            }
-            mesh.vertices = vertices; mesh.uv = uv; mesh.triangles = triangles;
-            mesh.RecalculateNormals(); mesh.RecalculateBounds();
-            glass.AddComponent<MeshFilter>().sharedMesh = mesh;
-            var material = new Material(shader);
-            glass.AddComponent<MeshRenderer>().sharedMaterial = material;
-            var collider = glass.AddComponent<BoxCollider>();
-            collider.center = center;
-            collider.size = alongX
-                ? new Vector3(bounds.size.x * 0.44f, bounds.size.y * 0.5f, 0.012f)
-                : new Vector3(0.012f, bounds.size.y * 0.5f, bounds.size.z * 0.44f);
-            glass.AddComponent<DoorGlassLifetime>().Initialize(mesh, material);
         }
 
         private static void ConfigureSlider(Transform parent, GameObject panel, GameObject glass, float centerX, float centerZ, Vector3 opening)

@@ -37,6 +37,7 @@ class CharacterMaterials(SceneMaterials):
         self.env = env
         self.finished = set()
         self.skin_fallbacks = {}
+        self.current_character = ""
 
     def skin_fallback(self, female):
         if female not in self.skin_fallbacks:
@@ -51,9 +52,17 @@ class CharacterMaterials(SceneMaterials):
                 env = next((tex[k] for k in ("_BaseColorMap", "_MainTex", "_BaseMap", "_Albedo")
                             if k in tex and tex[k].m_Texture and tex[k].m_Texture.m_PathID), None)
                 if env:
-                    self.skin_fallbacks[female] = self.texture(env.m_Texture, "b")[0]
+                    base, wrap = self.texture(env.m_Texture, "b")
+                    fallback = {"base": base, "baseWrap": wrap,
+                                "baseST": vector(env.m_Scale, [1, 1]) + vector(env.m_Offset, [0, 0])}
+                    normal = next((tex[k] for k in ("_BumpMap", "_NormalMap")
+                                   if k in tex and tex[k].m_Texture and tex[k].m_Texture.m_PathID), None)
+                    if normal:
+                        fallback["normal"], fallback["normalWrap"] = self.texture(normal.m_Texture, "n")
+                        fallback["normalST"] = vector(normal.m_Scale, [1, 1]) + vector(normal.m_Offset, [0, 0])
+                    self.skin_fallbacks[female] = fallback
                     break
-            self.skin_fallbacks.setdefault(female, "")
+            self.skin_fallbacks.setdefault(female, {})
         return self.skin_fallbacks[female]
 
     def material(self, pointer):
@@ -86,7 +95,11 @@ class CharacterMaterials(SceneMaterials):
                 if normal and normal.m_Texture and normal.m_Texture.m_PathID:
                     result["normal"], result["normalWrap"] = self.texture(normal.m_Texture, "n")
         if not result["base"] and "skin" in name:
-            result["base"] = self.skin_fallback("male" not in name or "female" in name)
+            male = self.current_character in {"dan", "derek", "frank", "patrick", "playermale"}
+            has_normal = bool(result.get("normal"))
+            for key, value in self.skin_fallback(not male).items():
+                if key.startswith("base") or not has_normal:
+                    result[key] = value
             if "dojacat" in name:
                 result["tint"] = [0.76, 0.68, 0.57, 1]
         if "skin" in name:
@@ -194,6 +207,7 @@ def write_string(out, value):
 
 
 def write_character(name, body_root, clothes_env, materials, output, outfit_override=None):
+    materials.current_character = name
     root_t = components(body_root)["Transform"].read()
     space = np.linalg.inv(world(root_t))
     body_nodes = list(walk(body_root))
@@ -208,7 +222,7 @@ def write_character(name, body_root, clothes_env, materials, output, outfit_over
     bone_names = [t.m_GameObject.deref().read().m_Name for t in bone_ts]
     bone_matrices = [space @ world(t) for t in bone_ts]
     bone_keys = {(p.m_FileID, p.m_PathID): i for i, p in enumerate(bone_ptrs)}
-    bones_by_name = {n: i for i, n in enumerate(bone_names)}
+    bones_by_name = {n.casefold(): i for i, n in enumerate(bone_names)}
     parents = []
     for t in bone_ts:
         parent = t.m_Father
@@ -241,7 +255,7 @@ def write_character(name, body_root, clothes_env, materials, output, outfit_over
             if key:
                 outfit.append((kind, root_for(clothes_env, key, name + "_" + kind)))
     kinds = {kind for kind, _ in outfit}
-    if name == "stephanie" and "bottom" not in kinds:
+    if name == "stephanie" and not kinds.intersection({"bottom", "dress"}):
         key = next(k for k in clothes_env.container if k.endswith("/leah_bottom.prefab"))
         outfit.append(("bottom", root_for(clothes_env, key, "leah_bottom")))
         kinds.add("bottom")
@@ -267,9 +281,8 @@ def write_character(name, body_root, clothes_env, materials, output, outfit_over
     cloth = np.concatenate(cloth_faces)
     cloth_tree = cKDTree(cloth.mean(1))
 
-    def covered(tri, vertices, normals):
-        centers = vertices[tri].mean(1)
-        directions = normals[tri].mean(1)
+    def covered_points(centers, directions):
+        directions = directions.copy()
         directions /= np.maximum(np.linalg.norm(directions, axis=1, keepdims=True), 1e-8)
         _, nearby = cloth_tree.query(centers, k=min(24, len(cloth)))
         c = cloth[nearby]
@@ -285,21 +298,38 @@ def write_character(name, body_root, clothes_env, materials, output, outfit_over
         t = inv * np.einsum('nki,nki->nk', e2, q)
         return ((np.abs(det) > 1e-9) & (u >= 0) & (v >= 0) & (u + v <= 1) &
                 (t >= -.045) & (t <= .12)).any(1)
-    bottom_height = .49
-    for kind, root in outfit:
-        if kind == "bottom":
-            for go, p in walk(root):
-                if "SkinnedMeshRenderer" in p and ("_LOD0" in go.m_Name or go.m_Name == "Bottom"):
-                    v, *_ = read_skin(p["SkinnedMeshRenderer"].read(), np.eye(4))
-                    bottom_height = max(.10, float(v[:, 1].min()) + .02)
-                    break
+    def covered(tri, vertices, normals):
+        # A whole triangle must be covered. Testing just its center can remove
+        # visible skin at hems, knees and seams.
+        result = covered_points(vertices[tri].mean(1), normals[tri].mean(1))
+        for corner in range(3):
+            if not result.any():
+                break
+            result &= covered_points(vertices[tri[:, corner]], normals[tri[:, corner]])
+        return result
+
+    def mapped_bone(pointer):
+        visited = set()
+        while pointer and pointer.m_PathID:
+            key = (pointer.m_FileID, pointer.m_PathID)
+            if key in visited:
+                break
+            visited.add(key)
+            t = pointer.deref().read()
+            nm = t.m_GameObject.deref().read().m_Name.casefold()
+            if nm in bones_by_name:
+                return bones_by_name[nm]
+            pointer = t.m_Father
+        return head
 
     def add_skin(go, p, matrix, mode):
         r = p["SkinnedMeshRenderer"].read()
         if not r.m_Enabled:
             return
         v, n, uv, ids, weights, names, subs = read_skin(r, matrix)
-        remap = np.array([bones_by_name.get(nm, 0) for nm in names])
+        # Garment-only helper bones must follow their nearest shared ancestor.
+        # Mapping them to the root tears clothing away when the avatar moves.
+        remap = np.array([mapped_bone(ptr) for ptr in r.m_Bones])
         ids = remap[ids]
         if mode == "hair":
             # Hair prefabs are authored in head-local coordinates.
@@ -316,20 +346,23 @@ def write_character(name, body_root, clothes_env, materials, output, outfit_over
                 c = v[tri].mean(1)
                 x, y = np.abs(c[:, 0]), c[:, 1]
                 head_mask = (y > head_level) & (x < .235)
-                # Player bodies have a separate, full-resolution head mesh.
-                # Keep the shoulders and exposed torso under the fitted outfit.
-                arm_weight = (np.isin(ids[tri], list(arm_bones)) * weights[tri]).sum(2).mean(1)
-                limbs = ((y > 1.08) & ~head_mask) | ((y > .10) & (y < bottom_height)) | (arm_weight > .25)
+                # Preserve the entire lower body, including feet and knees.
+                # Clothing hems vary per outfit and cannot define a leg cutoff.
                 if name in ("playermale", "playerfemale"):
                     head_mask = np.zeros_like(head_mask)
-                    limbs = ((y > 1.08) & (y < 1.64)) | (arm_weight > .25) | ((y > .10) & (y < bottom_height))
-                # Keep the neck continuous where the collar and head meet.
-                candidates = np.flatnonzero(limbs & (y < 1.48))
+                    head_region = (y > 1.58) & (x < .14)
+                else:
+                    head_region = head_mask
+                limbs = ~head_region
+                # Remove only fully covered torso triangles. Never cut legs or
+                # feet based on a garment's bounds or a single ray.
+                candidates = np.flatnonzero(limbs & (y > .03) & (y < 1.48) & (x < .30))
                 for start in range(0, len(candidates), 2048):
                     batch = candidates[start:start + 2048]
                     limbs[batch[covered(tri[batch], v, n)]] = False
                 keep_subs.append(tri[limbs])
-                head_subs.append(tri[head_mask])
+                head_subs.append(tri[head_mask] if name not in ("playermale", "playerfemale")
+                                 else np.empty((0, 3), dtype=int))
             groups = [("Skin", False, keep_subs), ("Head", True, head_subs)]
         else:
             groups = [(go.m_Name, mode in ("hair", "head"), subs)]
@@ -385,6 +418,8 @@ def write_character(name, body_root, clothes_env, materials, output, outfit_over
         if "MeshRenderer" not in p or "MeshFilter" not in p or "eye" not in go.m_Name.lower():
             continue
         r = p["MeshRenderer"].read()
+        if not r.m_Enabled or re.search(r"lod[1-9]|shadow", go.m_Name, re.I):
+            continue
         h = MeshHandler(p["MeshFilter"].read().m_Mesh.deref().read()); h.process()
         v = np.asarray(h.m_Vertices, float)[:, :3]
         n = np.asarray(h.m_Normals, float)[:, :3]
@@ -457,6 +492,7 @@ def export(base, output):
         roster.append(name)
     materials.save()
     (output / "roster.txt").write_text("\n".join(roster), encoding="utf8")
+    importlib.import_module("Fix-CharacterMaterials").fix(output)
 
 
 if __name__ == "__main__":

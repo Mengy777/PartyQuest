@@ -134,6 +134,7 @@ def export(data, output):
         # Outdoor light fields use only fixed lamps from the same local scene.
         lighting = importlib.import_module("Export-OutdoorLighting")
         lighting.bake(lighting.collect(data / "level4"), output.parent)
+        importlib.import_module("Export-LocalLighting").export(data / "level4", output.parent / "LocalLights.json")
         backing = importlib.import_module("Export-InteriorBacking")
         backing.bake(output, output.parent / "InteriorBacking.bytes")
         contact = importlib.import_module("Export-FloorContact")

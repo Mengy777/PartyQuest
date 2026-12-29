@@ -176,7 +176,9 @@ namespace PartyQuest
         private PhysicalHandDriver physicalOwner, secondaryOwner;
         private Collider[] itemShapes;
         private Vector3 localAnchor, secondaryAnchor;
-        private Quaternion physicalRotation;
+        private ConfigurableJoint primaryJoint, secondaryJoint;
+        private Vector3 primaryStart, secondaryStart;
+        private float primaryTime, secondaryTime;
         private void Awake()
         {
             body = GetComponent<Rigidbody>();
@@ -234,6 +236,8 @@ namespace PartyQuest
                 if (!CanJoin(hand)) return false;
                 secondaryOwner = hand;
                 secondaryAnchor = FindAnchor(hand);
+                secondaryJoint = CreateGripJoint(hand, secondaryAnchor, false, out secondaryStart);
+                secondaryTime = 0f;
             }
             else
             {
@@ -241,16 +245,58 @@ namespace PartyQuest
                 physicalOwner = hand;
                 transform.SetParent(null, true);
                 localAnchor = FindAnchor(hand);
-                physicalRotation = Quaternion.Inverse(hand.Body.rotation) * body.rotation;
                 body.isKinematic = false;
                 body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
                 body.interpolation = RigidbodyInterpolation.Interpolate;
                 body.maxAngularVelocity = 25f;
+                body.solverIterations = 12;
+                body.solverVelocityIterations = 4;
+                primaryJoint = CreateGripJoint(hand, localAnchor, true, out primaryStart);
+                primaryTime = 0f;
             }
             IgnoreHand(hand, true);
             hand.SetLoaded(true);
             hand.PlayContact(0.35f);
             return true;
+        }
+
+        private ConfigurableJoint CreateGripJoint(PhysicalHandDriver hand, Vector3 local, bool lockRotation,
+            out Vector3 start)
+        {
+            // Both anchors start at the same world point. PhysX solves the two bodies
+            // together, including their contact impulses and the object's mass.
+            Vector3 world = transform.TransformPoint(local);
+            start = Quaternion.Inverse(hand.Body.rotation) * (world - hand.Body.position);
+            var joint = gameObject.AddComponent<ConfigurableJoint>();
+            joint.autoConfigureConnectedAnchor = false;
+            joint.connectedBody = hand.Body;
+            joint.anchor = local;
+            joint.connectedAnchor = start;
+            joint.xMotion = joint.yMotion = joint.zMotion = ConfigurableJointMotion.Locked;
+            var angular = lockRotation ? ConfigurableJointMotion.Locked : ConfigurableJointMotion.Free;
+            joint.angularXMotion = joint.angularYMotion = joint.angularZMotion = angular;
+            joint.enableCollision = false;
+            joint.projectionMode = JointProjectionMode.None;
+            return joint;
+        }
+
+        private static void RemoveGripJoint(ref ConfigurableJoint joint)
+        {
+            if (joint == null) return;
+            joint.xMotion = joint.yMotion = joint.zMotion = ConfigurableJointMotion.Free;
+            joint.angularXMotion = joint.angularYMotion = joint.angularZMotion = ConfigurableJointMotion.Free;
+            if (Application.isPlaying) Destroy(joint);
+            else DestroyImmediate(joint);
+            joint = null;
+        }
+
+        private static void AdvanceGrip(ConfigurableJoint joint, Vector3 start, ref float elapsed)
+        {
+            if (joint == null) return;
+            elapsed += Time.fixedDeltaTime;
+            float t = Mathf.Clamp01(elapsed / 0.12f);
+            t = t * t * (3f - 2f * t);
+            joint.connectedAnchor = Vector3.Lerp(start, Vector3.forward * 0.075f, t);
         }
 
         public void RebaseFor(PhysicalHandDriver hand, Vector3 pivot, Quaternion rotation, Vector3 translation)
@@ -271,6 +317,7 @@ namespace PartyQuest
                 if (hand == secondaryOwner)
                 {
                     secondaryOwner = null;
+                    RemoveGripJoint(ref secondaryJoint);
                     hand.SetLoaded(false);
                     StartCoroutine(RestoreHandCollision(hand));
                 }
@@ -280,14 +327,18 @@ namespace PartyQuest
             if (hand == secondaryOwner)
             {
                 secondaryOwner = null;
+                RemoveGripJoint(ref secondaryJoint);
                 hand.SetLoaded(false);
                 StartCoroutine(RestoreHandCollision(hand));
                 return;
             }
+            RemoveGripJoint(ref primaryJoint);
+            RemoveGripJoint(ref secondaryJoint);
             physicalOwner = secondaryOwner;
             secondaryOwner = null;
             localAnchor = secondaryAnchor;
-            physicalRotation = Quaternion.Inverse(physicalOwner.Body.rotation) * body.rotation;
+            primaryJoint = CreateGripJoint(physicalOwner, localAnchor, true, out primaryStart);
+            primaryTime = 0f;
             hand.SetLoaded(false);
             StartCoroutine(RestoreHandCollision(hand));
         }
@@ -342,6 +393,8 @@ namespace PartyQuest
         {
             if (!held) return;
             held = false;
+            RemoveGripJoint(ref primaryJoint);
+            RemoveGripJoint(ref secondaryJoint);
             if (physicalOwner != null)
             {
                 var oldOwner = physicalOwner;
@@ -386,30 +439,12 @@ namespace PartyQuest
         {
             if (held && physicalOwner != null && physicalOwner.Tracked)
             {
-                var hand = physicalOwner.Body;
-                Vector3 anchor = transform.TransformPoint(localAnchor);
-                Vector3 target = hand.position + hand.rotation * Vector3.forward * 0.075f;
-                Vector3 targetVelocity = hand.GetPointVelocity(target);
-                float reducedMass = 1f / (1f / body.mass + 1f / hand.mass);
-                Vector3 force = HandMath.PositionForce(target - anchor,
-                    targetVelocity - body.GetPointVelocity(anchor), reducedMass, 6f, 90f);
-                force = Vector3.ClampMagnitude(force - Physics.gravity * body.mass, 90f);
-                body.AddForceAtPosition(force, anchor, ForceMode.Force);
-                physicalOwner.ApplyReaction(-force, target);
-                body.AddTorque(HandMath.Torque(body, hand.rotation * physicalRotation,
-                    hand.angularVelocity, 5f, secondaryOwner != null ? 4f : 8f), ForceMode.Force);
-                if (secondaryOwner != null && secondaryOwner.Tracked)
+                AdvanceGrip(primaryJoint, primaryStart, ref primaryTime);
+                if (secondaryOwner != null)
                 {
-                    var second = secondaryOwner.Body;
-                    Vector3 a = transform.TransformPoint(secondaryAnchor);
-                    Vector3 t = second.position + second.rotation * Vector3.forward * 0.075f;
-                    Vector3 f = HandMath.PositionForce(t - a,
-                        second.GetPointVelocity(t) - body.GetPointVelocity(a),
-                        1f / (1f / (body.mass * 0.5f) + 1f / second.mass), 6f, 90f);
-                    body.AddForceAtPosition(f, a, ForceMode.Force);
-                    secondaryOwner.ApplyReaction(-f, t);
+                    if (secondaryOwner.Tracked) AdvanceGrip(secondaryJoint, secondaryStart, ref secondaryTime);
+                    else ReleaseHand(secondaryOwner);
                 }
-                else if (secondaryOwner != null) ReleaseHand(secondaryOwner);
             }
             else if (held && physicalOwner != null && !physicalOwner.Tracked) ReleaseHand(physicalOwner);
             else if (!held && body != null && !body.isKinematic && body.position.y < -8f)
@@ -418,6 +453,8 @@ namespace PartyQuest
 
         private void OnDestroy()
         {
+            RemoveGripJoint(ref primaryJoint);
+            RemoveGripJoint(ref secondaryJoint);
             if (physicalOwner != null) { IgnoreHand(physicalOwner, false); physicalOwner.SetLoaded(false); }
             if (secondaryOwner != null) { IgnoreHand(secondaryOwner, false); secondaryOwner.SetLoaded(false); }
         }

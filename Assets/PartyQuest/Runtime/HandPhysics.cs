@@ -33,12 +33,20 @@ namespace PartyQuest
             return Vector3.ClampMagnitude(mass * (w * w * error + 2f * w * velocityError), maximum);
         }
 
+        // Implicit damping keeps a stiff drive stable at the physics timestep.
+        public static Vector3 DriveAcceleration(Vector3 error, Vector3 velocityError, float frequency)
+        {
+            float w = 2f * Mathf.PI * frequency;
+            float dt = Time.fixedDeltaTime;
+            float denominator = 1f + 2f * w * dt + w * w * dt * dt;
+            return (w * w * error + (2f * w + w * w * dt) * velocityError) / denominator;
+        }
+
         public static Vector3 Torque(Rigidbody body, Quaternion target, Vector3 angularVelocity,
             float frequency, float maximum)
         {
-            float w = 2f * Mathf.PI * frequency;
-            Vector3 acceleration = w * w * RotationVector(target, body.rotation)
-                + 2f * w * (angularVelocity - body.angularVelocity);
+            Vector3 acceleration = DriveAcceleration(RotationVector(target, body.rotation),
+                angularVelocity - body.angularVelocity, frequency);
             Quaternion inertiaFrame = body.rotation * body.inertiaTensorRotation;
             Vector3 local = Quaternion.Inverse(inertiaFrame) * acceleration;
             Vector3 torque = inertiaFrame * Vector3.Scale(body.inertiaTensor, local);
@@ -103,6 +111,8 @@ namespace PartyQuest
         private Pose target;
         private Vector3 targetVelocity, targetAngularVelocity;
         private double lastSample;
+        private Pose velocitySample;
+        private int sampleFrame = -1;
         private bool tracked, loaded;
         private int contactCount;
         private AudioSource sound;
@@ -183,15 +193,13 @@ namespace PartyQuest
                 body.collisionDetectionMode = CollisionDetectionMode.Discrete;
                 body.isKinematic = true;
                 contactCount = 0; loaded = false;
-                lastSample = 0;
+                lastSample = 0; sampleFrame = -1;
             }
         }
 
-        public void SetTarget(Pose pose, bool reset = false)
+        public void SetTarget(Pose pose, bool sampleVelocity, bool reset = false)
         {
             if (body == null || !tracked) return;
-            double now = Time.realtimeSinceStartupAsDouble;
-            double dt = now - lastSample;
             bool jump = lastSample == 0 || reset || Vector3.Distance(target.position, pose.position) > 0.65f
                 || Quaternion.Angle(target.rotation, pose.rotation) > 110f;
             if (jump)
@@ -205,25 +213,39 @@ namespace PartyQuest
                     body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
                     foreach (var shape in shapes) shape.enabled = true;
                 }
+                velocitySample = pose;
+                lastSample = Time.unscaledTimeAsDouble;
+                sampleFrame = Time.frameCount;
             }
-            else if (dt > 0.0001 && dt < 0.15)
+            else if (sampleVelocity && sampleFrame != Time.frameCount)
             {
-                targetVelocity = Vector3.ClampMagnitude((pose.position - target.position) / (float)dt, 8f);
-                targetAngularVelocity = Vector3.ClampMagnitude(HandMath.RotationVector(pose.rotation, target.rotation) / (float)dt, 30f);
+                double now = Time.unscaledTimeAsDouble;
+                float dt = (float)(now - lastSample);
+                if (dt > 0.001f && dt < 0.15f)
+                {
+                    var v = Vector3.ClampMagnitude((pose.position - velocitySample.position) / dt, 6f);
+                    var a = Vector3.ClampMagnitude(HandMath.RotationVector(pose.rotation, velocitySample.rotation) / dt, 25f);
+                    float blend = 1f - Mathf.Exp(-75f * dt);
+                    targetVelocity = Vector3.Lerp(targetVelocity, v, blend);
+                    targetAngularVelocity = Vector3.Lerp(targetAngularVelocity, a, blend);
+                }
+                else targetVelocity = targetAngularVelocity = Vector3.zero;
+                velocitySample = pose;
+                lastSample = now;
+                sampleFrame = Time.frameCount;
             }
-            else if (dt >= 0.15) targetVelocity = targetAngularVelocity = Vector3.zero;
+            // Render-time tracking may update the pose without changing the velocity sample.
             target = pose;
-            if (dt > 0.0001 || jump) lastSample = now;
         }
 
         private void FixedUpdate()
         {
             if (!tracked || body == null || body.isKinematic) return;
             // Damping and force limits keep contacts stable even after fast controller motion.
-            var force = HandMath.PositionForce(target.position - body.position,
-                targetVelocity - body.linearVelocity, body.mass, 12f, 100f);
-            body.AddForce(force, ForceMode.Force);
-            body.AddTorque(HandMath.Torque(body, target.rotation, targetAngularVelocity, 10f, 4f), ForceMode.Force);
+            var force = body.mass * HandMath.DriveAcceleration(target.position - body.position,
+                targetVelocity - body.linearVelocity, 9f);
+            body.AddForce(Vector3.ClampMagnitude(force, 100f), ForceMode.Force);
+            body.AddTorque(HandMath.Torque(body, target.rotation, targetAngularVelocity, 8f, 4f), ForceMode.Force);
         }
 
         public void UpdatePresentation()
@@ -231,9 +253,10 @@ namespace PartyQuest
             if (visual == null || !tracked || body == null) return;
             // In free space use the newest tracking sample to avoid a physics-tick
             // delay. At contacts the physical pose wins.
-            bool free = !loaded && contactCount == 0 && Vector3.Distance(body.position, target.position) < 0.055f;
-            visual.SetPositionAndRotation(free ? target.position : body.position,
-                free ? target.rotation : body.rotation);
+            bool free = !loaded && contactCount == 0;
+            // Transform uses the interpolated Rigidbody pose between physics ticks.
+            visual.SetPositionAndRotation(free ? target.position : body.transform.position,
+                free ? target.rotation : body.transform.rotation);
         }
 
         private void LateUpdate() => UpdatePresentation();

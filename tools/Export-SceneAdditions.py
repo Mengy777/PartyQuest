@@ -21,6 +21,7 @@ from MapMaterials import SceneMaterials
 original = importlib.import_module("Export-GameMap")
 MAP = ROOT / "Assets/LocalGame/Resources/PartyQuestMap/house.bytes"
 GROUPS = {
+    "household-details": (6, Counter({"Scissors": 2, "Brush": 1, "Base": 3, "Wire": 1})),
     "birch-art": (6, Counter({"BirchPic": 2})),
     "wall-art": (6, Counter({"OwlPic": 1, "NeonText": 1, "PRE_DEC_Painting_01": 1,
                               "PRE_DEC_Painting_13": 1, "LP_NeonSign_LOD0": 1, "Screen": 2})),
@@ -92,6 +93,10 @@ def append(data, path, group):
             continue
         transform = parts["Transform"].read()
         renderer = parts["MeshRenderer"].read()
+        if group == "household-details":
+            from MapScene import ordinary_detail
+            if not ordinary_detail(source_name, transform):
+                continue
         if source_name == "Screen":
             from MapScene import under_object
             if not any(under_object(transform, parent) for parent in ("tv", "lp_tvscreen_prefab")):

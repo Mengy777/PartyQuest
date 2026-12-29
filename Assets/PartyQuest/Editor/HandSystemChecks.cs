@@ -81,8 +81,25 @@ namespace PartyQuest.Editor
                 Require(indexBone != null, "index bone");
                 rig.SetFingers(true, 0, 0, 0); pose.Invoke(rig, new object[] { 0f });
                 var open = indexBone.localRotation;
+                var thumbBone = Array.Find(index, t => t.name == "lThumb2");
+                var middleBone = Array.Find(index, t => t.name == "lMid2");
+                var ringBone = Array.Find(index, t => t.name == "lRing2");
+                var pinkyBone = Array.Find(index, t => t.name == "lPinky2");
+                Require(thumbBone != null && middleBone != null && ringBone != null && pinkyBone != null,
+                    "finger skeleton");
+                var thumbOpen = thumbBone.localRotation;
+                var midOpen = middleBone.localRotation;
+                var ringOpen = ringBone.localRotation;
+                var pinkyOpen = pinkyBone.localRotation;
+                rig.SetFingers(true, 1, 0, 0); pose.Invoke(rig, new object[] { 0f });
+                Require(Quaternion.Angle(open, indexBone.localRotation) < 0.1f &&
+                    Quaternion.Angle(thumbOpen, thumbBone.localRotation) < 0.1f, "grip keeps index and thumb open");
+                Require(Quaternion.Angle(midOpen, middleBone.localRotation) > 30f &&
+                    Quaternion.Angle(ringOpen, ringBone.localRotation) > 30f &&
+                    Quaternion.Angle(pinkyOpen, pinkyBone.localRotation) > 30f, "grip closes outer fingers");
                 rig.SetFingers(true, 1, 1, 0); pose.Invoke(rig, new object[] { 0f });
-                Require(Quaternion.Angle(open, indexBone.localRotation) > 30f, "finger curl");
+                Require(Quaternion.Angle(open, indexBone.localRotation) > 30f &&
+                    Quaternion.Angle(thumbOpen, thumbBone.localRotation) > 30f, "full fist");
                 Debug.Log("PartyQuest hand checks passed.");
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }

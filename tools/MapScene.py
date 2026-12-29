@@ -85,6 +85,18 @@ def under_object(transform, parent_name):
     return False
 
 
+def ordinary_detail(name, transform):
+    # Generic names are safe only inside their source fixture hierarchy.
+    n = name.casefold()
+    if n in {"base", "wire"}:
+        return any(under_object(transform, parent) for parent in ("swivellamp_prefab", "lamp meshes"))
+    if n in {"scissors", "brush"}:
+        return under_object(transform, "interior")
+    if n == "headphones":
+        return under_object(transform, "masterbedroom")
+    return False
+
+
 def microwave_part(name, transform):
     # Generic part names are only included under the microwave hierarchy.
     if name.lower() not in {"bodyexternal", "glass", "mechanism", "hinges",
@@ -156,6 +168,10 @@ def export_scene(data: Path, output: Path, scene_dir: Path, original):
                 if transform_part and any(under_object(transform_part.read(), parent)
                     for parent in ("interior", "frontdoor_door", "wallclock_modern_0001")):
                     category = 4
+            if category is None and name.lower() in {"base", "wire", "scissors", "brush", "headphones"}:
+                transform_part = next((p for p in original.parts(go) if p.type.name == "Transform"), None)
+                if transform_part and ordinary_detail(name, transform_part.read()):
+                    category = 6
             if category is None and name.lower() == "screen":
                 transform_part = next((p for p in original.parts(go) if p.type.name == "Transform"), None)
                 if transform_part and any(under_object(transform_part.read(), parent)

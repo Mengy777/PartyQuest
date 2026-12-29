@@ -52,6 +52,8 @@ Shader "PartyQuest/Surface"
         _OutdoorLightMiddle ("Outdoor light at middle height", 2D) = "black" {}
         _OutdoorLightHigh ("Outdoor light at upper height", 2D) = "black" {}
         _FloorPattern ("Floor pattern", Float) = 0
+        _HasLocalLights ("Has local lights", Float) = 0
+        _LocalAmbient ("Local ambient", Vector) = (0.1,0.1,0.1,1)
         _SurfaceExposure ("Surface exposure", Float) = 1
         _SurfaceTint ("Surface tint", Vector) = (1,1,1,1)
         [HideInInspector] _SrcBlend ("Source blend", Float) = 1
@@ -88,6 +90,8 @@ Shader "PartyQuest/Surface"
             float _SurfaceExposure, _InteriorShell, _HasOutdoorLight, _HasInteriorBacking;
             float _HasReflectionProbe, _TransparentSurface, _HasFloorContact, _CanReflect, _BakedLightLimit;
             float4 _SurfaceTint, _MaskRemapMin, _MaskRemapMax;
+            float _HasLocalLights;
+            float4 _LocalAmbient, _LocalLightPositions[4], _LocalLightColors[4];
 
             float3 filmic(float3 x)
             {
@@ -285,6 +289,39 @@ Shader "PartyQuest/Surface"
                     float ground = (1 - smoothstep(0.1, 0.4, i.worldPosition.y)) * saturate(n.y);
                     lit += baseColor.rgb * field * inField * (1 - house * ground) * _SurfaceExposure * nightOutside
                         * (0.35 + 0.65 * saturate(n.y)) * 0.08;
+                }
+                if (_HasLocalLights > 0.5 && _HasBakedLight < 0.5)
+                {
+                    // Source fixture positions provide spatial lighting for moving
+                    // characters and props. GGX highlights follow surface roughness.
+                    float3 localDiffuse = _LocalAmbient.rgb;
+                    float3 localSpecular = 0;
+                    float rough = max(0.12, 1 - saturate(smoothness));
+                    float a2 = rough * rough * rough * rough;
+                    float nv = max(0.05, saturate(dot(n, view)));
+                    for (int k = 0; k < 4; k++)
+                    {
+                        float3 delta = _LocalLightPositions[k].xyz - i.worldPosition;
+                        float d2 = max(dot(delta, delta), 0.01);
+                        float radius = max(_LocalLightPositions[k].w, 0.01);
+                        float attenuation = (1 - smoothstep(0.65, 1, sqrt(d2) / radius)) / (d2 + 1);
+                        float3 energy = _LocalLightColors[k].rgb * attenuation;
+                        float3 l = delta * rsqrt(d2);
+                        float nl = saturate(dot(n, l));
+                        float3 h = normalize(l + view);
+                        float nh = saturate(dot(n, h));
+                        float vh = saturate(dot(view, h));
+                        float denom = nh * nh * (a2 - 1) + 1;
+                        float distribution = a2 / max(3.14159 * denom * denom, 0.0001);
+                        float visibility = 1 / max(4 * (nl * (1 - rough) + rough) *
+                            (nv * (1 - rough) + rough), 0.1);
+                        float3 f0 = lerp(float3(0.04,0.04,0.04), saturate(baseColor.rgb), saturate(metallic));
+                        float3 fresnel = f0 + (1 - f0) * pow(1 - vh, 5);
+                        localDiffuse += energy * nl;
+                        localSpecular += energy * nl * distribution * visibility * fresnel;
+                    }
+                    lit = (baseColor.rgb * localDiffuse * (1 - saturate(metallic)) *
+                        lerp(1, ao, 0.5) + localSpecular) * _SurfaceExposure + emission;
                 }
                 float3 result = filmic(lit);
                 if (useReflection)

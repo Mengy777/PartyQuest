@@ -102,7 +102,8 @@ namespace PartyQuest
         private Transform leftTarget, rightTarget;
         private Vector2 movement;
         private bool firstPerson, tracked;
-        private float phase, lastStride;
+        private float phase, lastStride, nextLightUpdate;
+        private Renderer[] litRenderers;
 
         private static string ReadName(BinaryReader reader)
         {
@@ -221,6 +222,7 @@ namespace PartyQuest
                         if (firstPerson && head) skin.enabled = false;
                     }
                     rig.Configure();
+                    rig.litRenderers = root.GetComponentsInChildren<Renderer>(true);
                     return rig;
                 }
                 catch
@@ -400,9 +402,10 @@ namespace PartyQuest
             {
                 var f = fingers[i];
                 Vector2 curl = f.left ? leftCurl : rightCurl;
-                float thumb = f.left ? leftThumb : rightThumb;
-                float amount = f.finger == 0 ? Mathf.Max(curl.x * 0.75f, thumb)
-                    : f.finger == 1 ? Mathf.Max(curl.y, curl.x * 0.65f) : curl.x;
+                // Grip closes the three outer fingers. Trigger closes the index,
+                // and the thumb folds over only when making a full fist.
+                float amount = f.finger == 0 ? curl.x * curl.y
+                    : f.finger == 1 ? curl.y : curl.x;
                 float angle = (f.joint == 1 ? 52f : f.joint == 2 ? 65f : 42f) * Mathf.Clamp01(amount);
                 f.bone.localRotation = f.rotation * Quaternion.AngleAxis(angle, f.axis);
             }
@@ -417,6 +420,9 @@ namespace PartyQuest
         private void Pose(float stride)
         {
             ResetBone(abdomen); ResetBone(chest);
+            ResetBone(leftCollar); ResetBone(rightCollar);
+            if (leftCollar != null) leftCollar.localPosition = leftCollarPosition;
+            if (rightCollar != null) rightCollar.localPosition = rightCollarPosition;
             if (tracked && (leftTarget != null || rightTarget != null))
             {
                 Vector3 lean = Vector3.zero;
@@ -459,6 +465,11 @@ namespace PartyQuest
         private void LateUpdate()
         {
             if (!firstPerson) return;
+            if (Time.time >= nextLightUpdate)
+            {
+                SceneLighting.Apply(litRenderers, transform.position + Vector3.up * 1.35f);
+                nextLightUpdate = Time.time + 0.25f;
+            }
             phase += Time.deltaTime * 8f * movement.magnitude;
             lastStride = Mathf.Sin(phase) * 25f * movement.magnitude;
             Pose(lastStride);
@@ -483,15 +494,12 @@ namespace PartyQuest
                 part.AddComponent<MeshFilter>().sharedMesh = baked;
                 var renderer = part.AddComponent<MeshRenderer>();
                 renderer.sharedMaterials = skin.sharedMaterials;
-                // Keep the lineup legible under the dark exterior lighting.
-                var properties = new MaterialPropertyBlock();
-                properties.SetFloat("_SurfaceExposure", 2.5f);
-                renderer.SetPropertyBlock(properties);
                 skin.gameObject.SetActive(false);
                 DisposeCharacterObject(skin.gameObject);
             }
             foreach (var bone in bones)
                 if (bone != null && bone.parent == transform) DisposeCharacterObject(bone.gameObject);
+            SceneLighting.Apply(GetComponentsInChildren<MeshRenderer>(), transform.position + Vector3.up * 1.35f);
             enabled = false;
         }
 

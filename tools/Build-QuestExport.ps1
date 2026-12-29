@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)][string] $UnityPath,
-    [int] $VersionCode = 13,
+    [int] $VersionCode = 14,
     [string] $BaseApk = 'Builds/PartyQuest.apk'
 )
 $ErrorActionPreference = 'Stop'
@@ -15,6 +15,11 @@ Push-Location $PartyQuestRoot
 try {
     & python -B tools/Validate-GameMap.py
     if ($LASTEXITCODE -ne 0) { throw 'Map validation failed.' }
+    & python -B tools/Validate-CharacterData.py
+    if ($LASTEXITCODE -ne 0) { throw 'Character validation failed.' }
+    if (-not (Test-Path -LiteralPath 'Assets/LocalGame/Resources/PartyQuestMap/LocalLights.json' -PathType Leaf)) {
+        throw 'Local lighting data is missing. Run tools/Export-LocalLighting.py with the local game data first.'
+    }
     foreach ($required in @('roster.txt', 'playermale.bytes')) {
         if (-not (Test-Path -LiteralPath "Assets/LocalGame/Resources/PartyQuestCharacters/$required" -PathType Leaf)) {
             throw 'Character data is missing. Run tools/Export-Characters.py with the local game data first.'

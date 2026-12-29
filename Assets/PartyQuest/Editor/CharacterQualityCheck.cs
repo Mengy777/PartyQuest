@@ -110,6 +110,53 @@ namespace PartyQuest.Editor
             CaptureDetails();
         }
 
+        public static void ReviewOverhaul()
+        {
+            Run();
+            HandSystemChecks.Run();
+            CaptureFullBodies();
+            Debug.Log("PartyQuest overhaul review completed.");
+        }
+
+        public static void CaptureFullBodies()
+        {
+            var cameraObject = new GameObject("Full body review camera");
+            var camera = cameraObject.AddComponent<Camera>();
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = new Color(.24f, .27f, .30f);
+            camera.fieldOfView = 26;
+            camera.nearClipPlane = 0.05f;
+            camera.transform.position = new Vector3(0, 0.95f, 7.5f);
+            camera.transform.rotation = Quaternion.LookRotation(Vector3.back);
+            var root = new GameObject("Full body review");
+            var library = root.AddComponent<CharacterLibrary>();
+            library.Initialize(false);
+            try
+            {
+                var roster = Resources.Load<TextAsset>("PartyQuestCharacters/roster").text
+                    .Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
+                for (int start = 0; start < roster.Length; start += 4)
+                {
+                    var batch = new GameObject("Batch");
+                    batch.transform.SetParent(root.transform, false);
+                    for (int i = 0; i < 4 && start + i < roster.Length; i++)
+                    {
+                        var rig = library.Create(roster[start + i], batch.transform, false);
+                        if (rig == null) throw new InvalidOperationException(roster[start + i]);
+                        rig.transform.localPosition = new Vector3((i - 1.5f) * 1.35f, 0, 0);
+                        rig.Freeze();
+                    }
+                    SaveView(camera, "full-body-" + (start / 4 + 1));
+                    UnityEngine.Object.DestroyImmediate(batch);
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                UnityEngine.Object.DestroyImmediate(cameraObject);
+            }
+        }
+
         public static void CaptureDetails()
         {
             var root = new GameObject("Character detail review");
@@ -166,6 +213,15 @@ namespace PartyQuest.Editor
                     rig.Stand();
                     var skins = rig.GetComponentsInChildren<SkinnedMeshRenderer>();
                     if (skins.Length < 3) throw new InvalidOperationException("Incomplete outfit: " + name);
+                    var skinBody = Array.Find(skins, s => s.name == "Skin");
+                    if (skinBody == null) throw new InvalidOperationException("Missing skin: " + name);
+                    bool leftLeg = false, rightLeg = false;
+                    foreach (var vertex in skinBody.sharedMesh.vertices)
+                    {
+                        if (vertex.y < 0.6f && vertex.x < -0.025f) leftLeg = true;
+                        if (vertex.y < 0.6f && vertex.x > 0.025f) rightLeg = true;
+                    }
+                    if (!leftLeg || !rightLeg) throw new InvalidOperationException("Missing lower leg geometry: " + name);
                     var bounds = new Bounds();
                     bool initialized = false;
                     foreach (var skin in skins)

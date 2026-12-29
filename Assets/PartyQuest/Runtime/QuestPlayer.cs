@@ -106,7 +106,7 @@ namespace PartyQuest
             get { return UnityEngine.XR.InputDevices.GetDeviceAtXRNode(XRNode.Head).isValid; }
         }
 
-        private void UpdateTrackedPoses()
+        private void UpdateTrackedPoses(bool sampleVelocity)
         {
             if (!InXR) return;
             var device = UnityEngine.XR.InputDevices.GetDeviceAtXRNode(XRNode.Head);
@@ -123,8 +123,8 @@ namespace PartyQuest
             if (device.TryGetFeatureValue(UnityEngine.XR.CommonUsages.centerEyeRotation, out Quaternion eyeRotation)) rotation = eyeRotation;
             else if (device.TryGetFeatureValue(UnityEngine.XR.CommonUsages.deviceRotation, out Quaternion deviceRotation)) rotation = deviceRotation;
             if (Quaternion.Dot(rotation, rotation) > 0.1f) head.localRotation = rotation;
-            left?.UpdatePose(originHeight);
-            right?.UpdatePose(originHeight);
+            left?.UpdatePose(originHeight, sampleVelocity);
+            right?.UpdatePose(originHeight, sampleVelocity);
             if (avatar != null)
                 avatar.SetHandTargets(left.Tracked ? left.Visual : null, right.Tracked ? right.Visual : null);
             AlignAvatar();
@@ -132,7 +132,7 @@ namespace PartyQuest
 
         private void BeforeRender()
         {
-            UpdateTrackedPoses();
+            UpdateTrackedPoses(false);
             if (InXR && avatar != null) avatar.RefreshTrackedPose();
         }
 
@@ -170,7 +170,7 @@ namespace PartyQuest
             if (InXR)
             {
                 if (subsystems.Count == 0 || originHeight > 0) SetTrackingOrigin();
-                UpdateTrackedPoses();
+                UpdateTrackedPoses(true);
                 if (mapMenuAction.WasPressedThisFrame()) ToggleMapMenu();
                 if (mapMenu.IsOpen)
                 {
@@ -432,7 +432,7 @@ namespace PartyQuest
                 triggerDown = gripDown = wasContact = false;
             }
 
-            public void UpdatePose(float height)
+            public void UpdatePose(float height, bool sampleVelocity)
             {
                 var device = UnityEngine.XR.InputDevices.GetDeviceAtXRNode(node);
                 bool valid = device.isValid && position.controls.Count > 0 && rotation.controls.Count > 0;
@@ -454,7 +454,7 @@ namespace PartyQuest
                     AimPose.localRotation = aq;
                 }
                 else { AimPose.SetPositionAndRotation(Pose.position, Pose.rotation); }
-                driver.SetTarget(calibration.Map(new UnityEngine.Pose(Pose.position, Pose.rotation)));
+                driver.SetTarget(calibration.Map(new UnityEngine.Pose(Pose.position, Pose.rotation)), sampleVelocity);
                 driver.UpdatePresentation();
             }
 
