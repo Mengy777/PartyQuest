@@ -268,6 +268,15 @@ namespace PartyQuest
                                 AddHotTubEntry(obj, lifetime);
                         }
                         if (category == 1 || category == 3) obj.AddComponent<FloorSurface>();
+                        bool lightSwitch = category == 6 && name.StartsWith("SourceSkin_Switch_mesh_", StringComparison.Ordinal)
+                            && Mathf.Abs(pivot.x) < 10f && Mathf.Abs(pivot.z) < 7f && pivot.y > 0f;
+                        bool television = category == 6 && (name.Equals("Screen", StringComparison.OrdinalIgnoreCase)
+                            || name.Equals("TV", StringComparison.OrdinalIgnoreCase)
+                            || name.Equals("TV (1)", StringComparison.OrdinalIgnoreCase)
+                            || name.Equals("TV_Hanging", StringComparison.OrdinalIgnoreCase)
+                            || name.Equals("TV_masterbedroomfallback", StringComparison.OrdinalIgnoreCase));
+                        if (lightSwitch || television)
+                            obj.AddComponent<WorldControl>().Initialize(lightSwitch, renderer, mesh);
                         if (door && bounds.SqrDistance(Vector3.zero) < 0.25f)
                         {
                             var hinge = obj.AddComponent<DoorHinge>();

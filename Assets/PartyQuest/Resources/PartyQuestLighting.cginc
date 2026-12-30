@@ -17,6 +17,17 @@ float PQInteriorWeight(float3 p)
     return smoothstep(-0.55, 0.55, edge);
 }
 
+sampler3D _PQZones;
+float _PQZonesActive;
+
+float PQRoomExposure(float3 p)
+{
+    if (_PQZonesActive < 0.5) return 1;
+    float3 uv = (p - float3(-10.5, -0.25, -7.5)) / float3(21, 7.5, 15);
+    float inside = PQInteriorWeight(p);
+    return lerp(1, tex3D(_PQZones, saturate(uv)).r, inside);
+}
+
 float3 PQLimitHighlights(float3 color)
 {
     float peak = max(color.r, max(color.g, color.b));

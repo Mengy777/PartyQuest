@@ -30,8 +30,13 @@ namespace PartyQuest.Editor
                 doors = root.GetComponentsInChildren<DoorHinge>(true).Length;
                 items = root.GetComponentsInChildren<Grabbable>(true).Length;
                 int impacts = root.GetComponentsInChildren<PropImpactAudio>(true).Length;
+                int switches = 0, screens = 0;
+                foreach (var control in root.GetComponentsInChildren<WorldControl>(true))
+                    if (control.IsLight) switches++; else screens++;
+                if (switches < 10 || screens < 2)
+                    throw new InvalidOperationException("Missing switches or screens.");
                 report.Insert(0, "Renderers " + renderers + ", doors " + doors + ", items " + items
-                    + ", impact sources " + impacts + ", invalid renderers " + invalid + "\n");
+                    + ", switches " + switches + ", screens " + screens + ", impact sources " + impacts + ", invalid renderers " + invalid + "\n");
                 Directory.CreateDirectory(".cache/coverage");
                 File.WriteAllText(".cache/coverage/world-update.txt", report.ToString());
                 if (renderers == 0 || doors == 0 || items == 0 || impacts != items || invalid != 0)

@@ -348,7 +348,7 @@ namespace PartyQuest
 
         private static void TryDoor(Vector3 origin, Vector3 direction)
         {
-            InteractionQueries.DoorAt(origin, direction)?.Toggle();
+            InteractionQueries.Activate(origin, direction);
         }
 
         private void OnGUI()
@@ -499,8 +499,7 @@ namespace PartyQuest
                 }
                 if (pressing && !triggerDown)
                 {
-                    var door = InteractionQueries.DoorAt(AimPose.position, AimPose.forward);
-                    if (door != null) { door.Toggle(); Pulse(0.25f, 0.05f); }
+                    if (InteractionQueries.Activate(AimPose.position, AimPose.forward)) Pulse(0.25f, 0.05f);
                 }
                 triggerDown = pressing;
             }

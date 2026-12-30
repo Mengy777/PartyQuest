@@ -18,6 +18,17 @@ namespace PartyQuest
             return Raycast(origin, direction, out var hit) ? hit.collider.GetComponentInParent<DoorHinge>() : null;
         }
 
+        public static bool Activate(Vector3 origin, Vector3 direction)
+        {
+            if (!Raycast(origin, direction, out var hit)) return false;
+            var door = hit.collider.GetComponentInParent<DoorHinge>();
+            if (door != null) { door.Toggle(); return true; }
+            var control = hit.collider.GetComponentInParent<WorldControl>();
+            if (control == null) return false;
+            control.Toggle();
+            return true;
+        }
+
         public static Grabbable ItemAt(Vector3 origin, Vector3 direction)
         {
             return Raycast(origin, direction, out var hit) ? hit.collider.GetComponentInParent<Grabbable>() : null;
@@ -48,6 +59,8 @@ namespace PartyQuest
             if (!Raycast(origin, direction, out var hit)) return string.Empty;
             var door = hit.collider.GetComponentInParent<DoorHinge>();
             if (door != null) return xr ? string.Empty : (door.IsOpen ? "E: Close" : "E: Open");
+            var control = hit.collider.GetComponentInParent<WorldControl>();
+            if (control != null) return xr ? string.Empty : "E: Toggle";
             var item = hit.collider.GetComponentInParent<Grabbable>();
             return item != null && !item.IsHeld ? (xr ? "Grip: Pick up" : "F: Pick up") : string.Empty;
         }

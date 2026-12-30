@@ -51,6 +51,11 @@ namespace PartyQuest
 
             gameObject.AddComponent<WorldAudio>();
             gameObject.AddComponent<PerformanceMonitor>();
+            if (loaded)
+            {
+                var zones = gameObject.AddComponent<WorldLightZones>();
+                zones.Initialize(transform.Find("House Party environment"));
+            }
             WinterAvailable = loaded && WinterContent.IsAvailable;
             if (WinterAvailable && MapVariantSettings.Read() == MapVariant.Winter)
             {

@@ -125,7 +125,7 @@ Shader "PartyQuest/HandSkin"
                         _LocalLightPositions, _LocalLightColors);
                     lit = lerp(base * PQNightLight(n), local, PQInteriorWeight(i.world));
                 }
-                return float4(PQLimitHighlights(lit),1);
+                return float4(PQLimitHighlights(lit * PQRoomExposure(i.world)),1);
             }
             ENDCG
         }

@@ -49,6 +49,7 @@ Shader "PartyQuest/Surface"
         _InteriorBacking ("Interior backing", 3D) = "white" {}
         _FloorPattern ("Floor pattern", Float) = 0
         _HasLocalLights ("Has local lights", Float) = 0
+        _PQScreenOn ("Screen on", Float) = 1
         _SurfaceExposure ("Surface exposure", Float) = 1
         _SurfaceTint ("Surface tint", Vector) = (1,1,1,1)
         [HideInInspector] _SrcBlend ("Source blend", Float) = 1
@@ -85,7 +86,7 @@ Shader "PartyQuest/Surface"
             float _SurfaceExposure, _InteriorShell, _HasInteriorBacking;
             float _HasReflectionProbe, _TransparentSurface, _HasFloorContact, _CanReflect, _BakedLightLimit;
             float4 _SurfaceTint, _MaskRemapMin, _MaskRemapMax;
-            float _HasLocalLights;
+            float _HasLocalLights, _PQScreenOn;
             float4 _LocalLightPositions[4], _LocalLightColors[4];
 
             float3 filmic(float3 x)
@@ -282,6 +283,7 @@ Shader "PartyQuest/Surface"
                 }
                 else if (nightOutside > 0.5)
                     lit = baseColor.rgb * PQNightLight(n) + emission;
+                lit *= PQRoomExposure(i.worldPosition) * lerp(0.055, 1.0, _PQScreenOn);
                 float3 result = filmic(PQLimitHighlights(lit));
                 if (useReflection)
                 {
