@@ -243,9 +243,9 @@ namespace PartyQuest
             if (!tracked || body == null || body.isKinematic) return;
             // Damping and force limits keep contacts stable even after fast controller motion.
             var force = body.mass * HandMath.DriveAcceleration(target.position - body.position,
-                targetVelocity - body.linearVelocity, 9f);
+                targetVelocity - body.linearVelocity, loaded ? 7f : 9f);
             body.AddForce(Vector3.ClampMagnitude(force, 100f), ForceMode.Force);
-            body.AddTorque(HandMath.Torque(body, target.rotation, targetAngularVelocity, 8f, 4f), ForceMode.Force);
+            body.AddTorque(HandMath.Torque(body, target.rotation, targetAngularVelocity, loaded ? 6f : 8f, 4f), ForceMode.Force);
         }
 
         public void UpdatePresentation()

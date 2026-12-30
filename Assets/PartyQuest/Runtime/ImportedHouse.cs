@@ -232,6 +232,7 @@ namespace PartyQuest
                             body.mass = Mathf.Clamp(0.12f + size * size * size * 0.6f, 0.1f, 8f);
                             body.isKinematic = true;
                             obj.AddComponent<Grabbable>();
+                            obj.AddComponent<PropImpactAudio>();
                             obj.AddComponent<LocalLightReceiver>();
                             pickupRoots.Add(obj);
                         }

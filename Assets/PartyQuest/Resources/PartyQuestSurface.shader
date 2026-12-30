@@ -223,6 +223,12 @@ Shader "PartyQuest/Surface"
                     float edge = min(min(cell.x, 1.0 - cell.x), min(cell.y, 1.0 - cell.y));
                     pattern = lerp(0.88, 1.0, smoothstep(0.0, 0.035, edge));
                 }
+                // Filter normal-map variance into roughness to reduce distant specular
+                // shimmer on glossy floors, metal and fabric in stereo.
+                float3 normalDx = ddx(n), normalDy = ddy(n);
+                float variance = min(0.18, 0.20 * (dot(normalDx, normalDx) + dot(normalDy, normalDy)));
+                float roughness = sqrt(saturate((1 - smoothness) * (1 - smoothness) + variance));
+                smoothness = 1 - max(roughness, 0.045);
                 float3 view = normalize(_WorldSpaceCameraPos - i.worldPosition);
                 float3 halfDir = normalize(view + normalize(float3(-0.3, 0.85, -0.4)));
                 float spec = pow(saturate(dot(n, halfDir)), lerp(8.0, 128.0, saturate(smoothness)));

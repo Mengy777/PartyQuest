@@ -16,8 +16,9 @@ namespace PartyQuest
         private Collider speedButton, turnButton, teleportButton, vignetteButton, resetButton;
         private HouseWorld world;
         private Transform menuHead;
-        private bool settingsPage, calibrationPage, calibrateLeft = true, calibrateRotation;
+        private bool settingsPage, utilityPage, calibrationPage, calibrateLeft = true, calibrateRotation;
         private int calibrationAxis;
+        private Collider utilityButton, saveButton, loadButton, effectsButton, ambienceButton;
         private Collider calibrationButton, sideButton, modeButton, axisButton, minusButton, plusButton, defaultsButton;
         private string status = "";
         private Font font;
@@ -32,7 +33,7 @@ namespace PartyQuest
             if (IsOpen || currentWorld == null) return;
             world = currentWorld;
             menuHead = head;
-            settingsPage = false;
+            settingsPage = utilityPage = calibrationPage = false;
             status = "";
             Build(head, world.ActiveVariant, world.WinterAvailable);
         }
@@ -67,6 +68,21 @@ namespace PartyQuest
             var accent = CreateMaterial(new Color(0.15f, 0.70f, 0.61f));
             textMaterial = CreateMaterial(Color.white, true);
             Box("Panel", Vector3.zero, new Vector3(1.38f, 1.08f, 0.035f), panel);
+            if (utilityPage)
+            {
+                Label("Save and audio", new Vector3(0, 0.425f, -0.023f), 1.10f, 0.065f, Color.white);
+                Box("Divider", new Vector3(0, 0.345f, -0.025f), new Vector3(1.12f, 0.006f, 0.005f), accent);
+                saveButton = Button("Save position", 0.25f, 1.12f, normal, Color.white, 0.10f);
+                loadButton = Button(WorldSave.Exists ? "Load position" : "No saved position", 0.13f, 1.12f,
+                    WorldSave.Exists ? normal : disabled, Color.white, 0.10f);
+                effectsButton = Button("Effects: " + ComfortSettings.EffectsLabel, 0.01f, 1.12f, normal, Color.white, 0.10f);
+                ambienceButton = Button("Ambience: " + ComfortSettings.AmbienceLabel, -0.11f, 1.12f, normal, Color.white, 0.10f);
+                Label(string.IsNullOrEmpty(status) ? PerformanceMonitor.FramesPerSecond.ToString("F0") + " FPS" : status, new Vector3(0, -0.27f, -0.024f), 1.10f, 0.038f, Color.white);
+                backButton = Button("Back", -0.44f, 0.48f, normal, Color.white, 0.095f, -0.29f);
+                closeButton = Button("Close", -0.44f, 0.48f, normal, Color.white, 0.095f, 0.29f);
+                RebuildLabels();
+                return;
+            }
             if (calibrationPage)
             {
                 Label("Wrist calibration", new Vector3(0, 0.425f, -0.023f), 1.10f, 0.065f, Color.white);
@@ -109,10 +125,11 @@ namespace PartyQuest
             winterButton = Button("Winter DLC", -0.085f, 1.12f,
                 !winterAvailable ? disabled : active == MapVariant.Winter ? selected : normal,
                 winterAvailable ? Color.white : new Color(0.70f, 0.75f, 0.80f));
-            settingsButton = Button("Comfort and items", -0.265f, 1.12f, normal, Color.white, 0.115f);
+            settingsButton = Button("Comfort and items", -0.235f, 1.12f, normal, Color.white, 0.095f);
+            utilityButton = Button("Save and audio", -0.345f, 1.12f, normal, Color.white, 0.095f);
             Label(winterAvailable ? "Select with trigger" : "Winter content not installed",
-                new Vector3(0, -0.365f, -0.024f), 1.12f, 0.038f, new Color(0.72f, 0.80f, 0.85f));
-            closeButton = Button("Close", -0.465f, 0.48f, normal, Color.white, 0.09f);
+                new Vector3(0, -0.415f, -0.024f), 1.12f, 0.038f, new Color(0.72f, 0.80f, 0.85f));
+            closeButton = Button("Close", -0.49f, 0.48f, normal, Color.white, 0.09f);
             RebuildLabels();
         }
 
@@ -185,6 +202,20 @@ namespace PartyQuest
             if (!IsOpen || world == null ||
                 !Physics.Raycast(origin, direction, out var hit, 5f, ~4, QueryTriggerInteraction.Ignore)) return;
             if (hit.collider == closeButton) { Close(); return; }
+            if (utilityPage)
+            {
+                if (hit.collider == backButton) { utilityPage = false; status = ""; }
+                else if (hit.collider == saveButton)
+                {
+                    var player = Object.FindFirstObjectByType<QuestPlayer>();
+                    if (player != null) { WorldSave.Save(player.transform, world.ActiveVariant); status = "Position saved"; }
+                }
+                else if (hit.collider == loadButton && WorldSave.Load()) return;
+                else if (hit.collider == effectsButton) ComfortSettings.CycleEffects();
+                else if (hit.collider == ambienceButton) ComfortSettings.CycleAmbience();
+                else return;
+                RebuildPage(); return;
+            }
             if (calibrationPage)
             {
                 if (hit.collider == backButton) { calibrationPage = false; RebuildPage(); return; }
@@ -221,6 +252,7 @@ namespace PartyQuest
                 RebuildPage();
                 return;
             }
+            if (hit.collider == utilityButton) { utilityPage = true; RebuildPage(); return; }
             if (hit.collider == settingsButton) { settingsPage = true; RebuildPage(); return; }
             if (hit.collider == baseButton) Choose(MapVariant.Base);
             else if (hit.collider == winterButton && world.WinterAvailable) Choose(MapVariant.Winter);

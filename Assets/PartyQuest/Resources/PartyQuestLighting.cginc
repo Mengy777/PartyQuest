@@ -42,6 +42,7 @@ float3 PQLocalLight(float3 p, float3 n, float3 view, float3 albedo,
     float nv = max(0.05, saturate(dot(n, view)));
     for (int k = 0; k < 4; ++k)
     {
+        if (positions[k].w <= 0) continue;
         float3 delta = positions[k].xyz - p;
         float d2 = max(dot(delta, delta), 0.01);
         float radius = max(positions[k].w, 0.01);

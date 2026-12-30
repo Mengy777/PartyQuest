@@ -185,7 +185,12 @@ namespace PartyQuest
                 float yaw = turn.ReadValue<Vector2>().x;
                 if (Mathf.Abs(yaw) < 0.25f) snapReady = true;
                 if (ComfortSettings.SmoothTurn)
-                    transform.RotateAround(head.position, Vector3.up, yaw * 75f * Time.deltaTime);
+                {
+                    Vector3 pivot = head.position;
+                    float degrees = yaw * 75f * Time.deltaTime;
+                    transform.RotateAround(pivot, Vector3.up, degrees);
+                    RebaseHands(pivot, Quaternion.AngleAxis(degrees, Vector3.up), Vector3.zero);
+                }
                 else if (snapReady && Mathf.Abs(yaw) > 0.7f)
                 {
                     Vector3 pivot = head.position;
@@ -320,6 +325,7 @@ namespace PartyQuest
             if (motor.isGrounded && verticalSpeed < 0) verticalSpeed = -1f;
             verticalSpeed += -9.81f * Time.deltaTime;
             motor.Move((horizontal + Vector3.up * verticalSpeed) * Time.deltaTime);
+            if (motor.isGrounded) WorldAudio.Step(transform.position, horizontal.magnitude);
         }
 
         private void RebaseHands(Vector3 pivot, Quaternion rotation, Vector3 translation)

@@ -37,7 +37,7 @@ namespace PartyQuest
         {
             for (int i = 0; i < names.Count; i++)
             {
-                var point = RosterPoint(i);
+                var point = i == 12 ? new Vector3(-0.75f, 0.26f, 4.3f) : RosterPoint(i);
                 try
                 {
                     var rig = Create(names[i], transform, false);
@@ -45,7 +45,12 @@ namespace PartyQuest
                     else
                     {
                         rig.transform.SetPositionAndRotation(point, Quaternion.identity);
-                        rig.Freeze();
+                        if (i == 3 || i == 12)
+                        {
+                            var walker = rig.gameObject.AddComponent<RosterWalker>();
+                            walker.Initialize(rig, i, i == 12 ? new Vector3(-0.75f, 3.157f, -0.35f) : point + Vector3.back * 0.65f);
+                        }
+                        else rig.Freeze();
                     }
                 }
                 catch (Exception e) { Debug.LogError("PartyQuest: could not place " + names[i] + " " + e); }
@@ -101,7 +106,9 @@ namespace PartyQuest
         private Transform leftThigh, rightThigh, leftShin, rightShin;
         private Transform leftTarget, rightTarget;
         private Vector2 movement;
-        private bool firstPerson, tracked;
+        private bool firstPerson, tracked, ambient;
+        private float ambientMotion, ambientPhase;
+        private Transform headBone;
         public bool RestoredSkin { get; private set; }
         private float phase, lastStride, nextLightUpdate;
         private Renderer[] litRenderers;
@@ -262,6 +269,7 @@ namespace PartyQuest
             leftShin = Bone("lShin", "LeftLeg"); rightShin = Bone("rShin", "RightLeg");
             leftCollar = Bone("lCollar"); rightCollar = Bone("rCollar");
             abdomen = Bone("abdomen2"); chest = Bone("chest");
+            headBone = Bone("head", "Head");
             for (int i = 0; i < bones.Length; i++) boneIndices[bones[i]] = i;
             if (leftCollar != null) leftCollarPosition = leftCollar.localPosition;
             if (rightCollar != null) rightCollarPosition = rightCollar.localPosition;
@@ -463,6 +471,13 @@ namespace PartyQuest
             if (rightShin != null) rightShin.rotation = Quaternion.AngleAxis(-Mathf.Max(0, stride) * 0.6f, transform.right) * rightShin.rotation;
         }
 
+        public void SetAmbientMotion(float motion, float clock)
+        {
+            ambient = true;
+            ambientMotion = Mathf.Clamp01(motion);
+            ambientPhase = clock;
+        }
+
         public void Stand() => Pose(0);
 
         public void RefreshTrackedPose()
@@ -472,6 +487,23 @@ namespace PartyQuest
 
         private void LateUpdate()
         {
+            if (ambient && !firstPerson)
+            {
+                Pose(Mathf.Sin(ambientPhase * 7f) * 17f * ambientMotion);
+                ResetBone(headBone);
+                if (headBone != null)
+                    headBone.rotation = Quaternion.AngleAxis(Mathf.Sin(ambientPhase * 0.8f) * 8f,
+                        transform.up) * headBone.rotation;
+                if (chest != null)
+                    chest.rotation = Quaternion.AngleAxis(Mathf.Sin(ambientPhase * 1.7f) * 1.2f,
+                        transform.right) * chest.rotation;
+                if (Time.time >= nextLightUpdate)
+                {
+                    SceneLighting.Apply(litRenderers, transform.position + Vector3.up * 1.35f);
+                    nextLightUpdate = Time.time + 0.5f;
+                }
+                return;
+            }
             if (!firstPerson) return;
             if (Time.time >= nextLightUpdate)
             {

@@ -49,6 +49,8 @@ namespace PartyQuest
                 AddText(transform, "PartyQuest\nMap could not be loaded", new Vector3(0, 1.6f, 2.5f), 0.10f);
             }
 
+            gameObject.AddComponent<WorldAudio>();
+            gameObject.AddComponent<PerformanceMonitor>();
             WinterAvailable = loaded && WinterContent.IsAvailable;
             if (WinterAvailable && MapVariantSettings.Read() == MapVariant.Winter)
             {
@@ -65,6 +67,7 @@ namespace PartyQuest
                 characters = gameObject.AddComponent<CharacterLibrary>();
                 characters.Initialize();
             }
+            if (loaded) WorldSave.RestoreSpawn(ref spawn, ref facing);
             var player = new GameObject("XR Player");
             player.transform.SetPositionAndRotation(spawn, facing);
             player.AddComponent<QuestPlayer>();
@@ -144,7 +147,11 @@ namespace PartyQuest
             distance = (local - bounds.center).sqrMagnitude;
             return true;
         }
-        public void Toggle() { open = !open; }
+        public void Toggle()
+        {
+            open = !open;
+            WorldAudio.Play(WorldAudio.Effect.Door, transform.position, 0.65f);
+        }
         private void Update() => Advance(Time.deltaTime);
 
         public void Advance(float deltaTime)
@@ -263,6 +270,7 @@ namespace PartyQuest
             IgnoreHand(hand, true);
             hand.SetLoaded(true);
             hand.PlayContact(0.35f);
+            WorldAudio.Play(WorldAudio.Effect.Grab, transform.position, 0.5f);
             return true;
         }
 
@@ -278,9 +286,18 @@ namespace PartyQuest
             joint.connectedBody = hand.Body;
             joint.anchor = local;
             joint.connectedAnchor = start;
-            joint.xMotion = joint.yMotion = joint.zMotion = ConfigurableJointMotion.Locked;
-            var angular = lockRotation ? ConfigurableJointMotion.Locked : ConfigurableJointMotion.Free;
-            joint.angularXMotion = joint.angularYMotion = joint.angularZMotion = angular;
+            // A bounded, damped drive absorbs contact impulses. The linear limit
+            // prevents a heavy object from drifting away from the hand.
+            joint.xMotion = joint.yMotion = joint.zMotion = ConfigurableJointMotion.Limited;
+            joint.linearLimit = new SoftJointLimit { limit = 0.10f };
+            var linear = new JointDrive { positionSpring = 900f, positionDamper = 38f, maximumForce = 140f };
+            joint.xDrive = joint.yDrive = joint.zDrive = linear;
+            joint.angularXMotion = joint.angularYMotion = joint.angularZMotion = ConfigurableJointMotion.Free;
+            if (lockRotation)
+            {
+                joint.rotationDriveMode = RotationDriveMode.Slerp;
+                joint.slerpDrive = new JointDrive { positionSpring = 30f, positionDamper = 3f, maximumForce = 12f };
+            }
             joint.enableCollision = false;
             joint.projectionMode = JointProjectionMode.None;
             return joint;
@@ -419,6 +436,7 @@ namespace PartyQuest
             gameObject.layer = originalLayer;
             body.isKinematic = false;
             body.linearVelocity = Vector3.ClampMagnitude(velocity, 6f);
+            WorldAudio.Play(WorldAudio.Effect.Grab, transform.position, 0.35f);
         }
 
         public bool ResetToHome()
