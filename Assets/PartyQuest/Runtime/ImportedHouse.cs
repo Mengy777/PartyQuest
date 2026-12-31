@@ -229,7 +229,7 @@ namespace PartyQuest
                             collider.size = Vector3.Max(mesh.bounds.size, Vector3.one * 0.005f);
                             var body = obj.AddComponent<Rigidbody>();
                             float size = mesh.bounds.size.magnitude;
-                            body.mass = Mathf.Clamp(0.12f + size * size * size * 0.6f, 0.1f, 8f);
+                            body.mass = Mathf.Clamp(0.12f + size * size * size * 0.6f, 0.1f, size > 0.85f ? 18f : 8f);
                             body.isKinematic = true;
                             obj.AddComponent<Grabbable>().SetSnapshotId((int)item);
                             obj.AddComponent<PropImpactAudio>();

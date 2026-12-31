@@ -17,6 +17,7 @@ namespace PartyQuest
         };
         private static readonly Cubemap[] maps = new Cubemap[Names.Length];
         private static bool loaded;
+        private static readonly MaterialPropertyBlock properties = new MaterialPropertyBlock();
         public static bool CaptureMode { get; set; }
 
         public static int Closest(Vector3 point)
@@ -43,7 +44,6 @@ namespace PartyQuest
             }
             var map = maps[Closest(center)];
             if (map == null) return;
-            var properties = new MaterialPropertyBlock();
             renderer.GetPropertyBlock(properties);
             properties.SetTexture("_ReflectionProbe", map);
             properties.SetFloat("_HasReflectionProbe", 1);

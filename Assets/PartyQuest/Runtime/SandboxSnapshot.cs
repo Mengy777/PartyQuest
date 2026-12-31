@@ -15,8 +15,17 @@ namespace PartyQuest
             public Vector3 position;
             public Quaternion rotation;
             public bool seated, paused;
+            public int carriedId = -1;
+            public List<PhysicalPuppet.PosePart> physicalPose;
         }
-        public int version = 1;
+        [Serializable] public sealed class DoorEntry
+        {
+            public string key;
+            public float amount;
+            public bool open;
+        }
+        public int version = 2;
+        public List<DoorEntry> doors = new List<DoorEntry>();
         public List<Entry> items = new List<Entry>();
         public List<Entry> actors = new List<Entry>();
         public List<Entry> spawnedItems = new List<Entry>();
@@ -41,11 +50,14 @@ namespace PartyQuest
                 if (item.IsHeld || item.SnapshotId < 0 || item.AtHome) continue;
                 data.items.Add(new Entry { id = item.SnapshotId, position = item.transform.position, rotation = item.transform.rotation });
             }
+            foreach (var door in UnityEngine.Object.FindObjectsByType<DoorHinge>(FindObjectsSortMode.None))
+                data.doors.Add(new DoorEntry { key = door.SnapshotKey, amount = door.SnapshotAmount, open = door.IsOpen });
             foreach (var actor in life.Actors)
             {
                 if (actor == null) continue;
                 var e = new Entry { id = actor.IsSpawned ? sandbox.SpawnIndex(actor.gameObject) : actor.RosterIndex,
-                    position = actor.SavePosition, rotation = actor.transform.rotation, seated = actor.Seated, paused = actor.IsPaused };
+                    position = actor.SavePosition, rotation = actor.transform.rotation, seated = actor.Seated, paused = actor.IsPaused, carriedId = actor.CarriedSnapshotId,
+                    physicalPose = actor.GetComponent<CharacterContacts>()?.Puppet?.CapturePose() };
                 if (actor.IsSpawned) data.spawnedActors.Add(e); else data.actors.Add(e);
             }
             foreach (var obj in sandbox.Spawned)
@@ -76,13 +88,24 @@ namespace PartyQuest
             {
                 if (!Exists || new FileInfo(PathName).Length > 1000000) return false;
                 var data = JsonUtility.FromJson<SandboxSnapshot>(File.ReadAllText(PathName));
-                if (data == null || data.version != 1 || data.items == null || data.actors == null
+                if (data == null || (data.version != 1 && data.version != 2) || data.items == null || data.actors == null
                     || data.spawnedItems == null || data.spawnedActors == null) return false;
                 pending = data;
                 SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex, LoadSceneMode.Single);
                 return true;
             }
             catch (Exception e) { Debug.LogWarning("PartyQuest load: " + e.Message); return false; }
+        }
+
+        private static void RestoreActorState(HouseActor actor, Entry e, Dictionary<int, Grabbable> items)
+        {
+            actor.RestorePose(e.position, e.rotation, e.seated, e.paused);
+            if (e.physicalPose != null)
+            {
+                var contacts = actor.GetComponent<CharacterContacts>();
+                if (contacts != null) contacts.RestorePhysicalPose(e.physicalPose);
+            }
+            else if (e.carriedId >= 0 && items.TryGetValue(e.carriedId, out var item)) actor.RestoreCarried(item);
         }
 
         public static void RestorePending(HouseLife life, CharacterLibrary library)
@@ -94,11 +117,20 @@ namespace PartyQuest
                 if (item.SnapshotId >= 0) items[item.SnapshotId] = item;
             foreach (var e in data.items)
                 if (Valid(e) && items.TryGetValue(e.id, out var item)) item.RestoreWorldPose(e.position, e.rotation);
+            if (data.doors != null)
+            {
+                var doors = new Dictionary<string, DoorHinge>();
+                foreach (var door in UnityEngine.Object.FindObjectsByType<DoorHinge>(FindObjectsSortMode.None))
+                    doors[door.SnapshotKey] = door;
+                foreach (var e in data.doors)
+                    if (e != null && e.key != null && !float.IsNaN(e.amount) && doors.TryGetValue(e.key, out var door))
+                        door.RestoreState(e.amount, e.open);
+            }
             foreach (var e in data.actors)
                 if (Valid(e))
                     foreach (var actor in life.Actors)
                         if (actor != null && !actor.IsSpawned && actor.RosterIndex == e.id)
-                        { actor.RestorePose(e.position, e.rotation, e.seated, e.paused); break; }
+                        { RestoreActorState(actor, e, items); break; }
             var sandbox = UnityEngine.Object.FindFirstObjectByType<SandboxController>();
             var player = UnityEngine.Object.FindFirstObjectByType<QuestPlayer>();
             if (sandbox == null || player == null) return;
@@ -109,7 +141,7 @@ namespace PartyQuest
             {
                 if (!Valid(e)) continue;
                 var actor = sandbox.RestoreActor(e.id, e.position, e.rotation);
-                if (actor != null) actor.RestorePose(e.position, e.rotation, e.seated, e.paused);
+                if (actor != null) RestoreActorState(actor, e, items);
             }
             Physics.SyncTransforms();
             Debug.Log("PartyQuest sandbox snapshot restored.");

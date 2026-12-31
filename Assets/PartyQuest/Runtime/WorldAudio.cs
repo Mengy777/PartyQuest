@@ -5,15 +5,15 @@ namespace PartyQuest
     // Small generated effects keep the standalone build independent of audio assets.
     public sealed class WorldAudio : MonoBehaviour
     {
-        public enum Effect { WoodStep, TileStep, GrassStep, Door, Grab, Impact }
+        public enum Effect { WoodStep, TileStep, GrassStep, Door, Grab, Impact, CarpetStep, ConcreteStep, StairStep }
         private static WorldAudio instance;
-        private readonly AudioClip[] clips = new AudioClip[6];
+        private readonly AudioClip[] clips = new AudioClip[9];
         private readonly AudioSource[] voices = new AudioSource[8];
         private AudioSource ambience;
         private Camera listener;
         private AudioClip wind;
         private int voice;
-        private readonly float[] nextEffect = new float[6];
+        private readonly float[] nextEffect = new float[9];
         private Vector3 lastStep;
         private float nextStep, nextGround;
         private Effect step = Effect.WoodStep;
@@ -61,7 +61,7 @@ namespace PartyQuest
             }
             if (audio == null) return;
             instance.nextEffect[index] = now + (effect == Effect.Impact ? 0.18f :
-                effect == Effect.Grab ? 0.14f : effect == Effect.Door ? 0.22f : 0.30f);
+                effect == Effect.Grab ? 0.14f : effect == Effect.Door ? 0.22f : 0.075f);
             audio.transform.position = position;
             audio.pitch = Random.Range(0.97f, 1.03f);
             audio.volume = volume * 0.48f;
@@ -78,16 +78,42 @@ namespace PartyQuest
                 if (Physics.Raycast(feet + Vector3.up * 0.22f, Vector3.down, out var hit, 0.6f, ~4,
                     QueryTriggerInteraction.Ignore))
                 {
-                    string n = hit.collider.name.ToLowerInvariant();
-                    instance.step = n.Contains("grass") || n.Contains("ground") || n.Contains("lawn")
-                        ? Effect.GrassStep : n.Contains("tile") || n.Contains("bath") || n.Contains("kitchen")
-                        ? Effect.TileStep : Effect.WoodStep;
+                    instance.step = SurfaceStep(hit.collider);
                 }
             }
             if ((feet - instance.lastStep).sqrMagnitude < 0.025f) return;
             instance.lastStep = feet;
             Play(instance.step, feet, Mathf.Clamp01(speed * 0.35f));
             instance.nextStep = Time.time + Mathf.Lerp(0.65f, 0.36f, Mathf.Clamp01(speed / 2.2f));
+        }
+
+        public static Effect SurfaceStep(Collider collider)
+        {
+            for (Transform t = collider != null ? collider.transform : null; t != null; t = t.parent)
+            {
+                string n = t.name.ToLowerInvariant();
+                if (n.Contains("stair") || n.Contains("step")) return Effect.StairStep;
+                if (n.Contains("carpet") || n.Contains("rug")) return Effect.CarpetStep;
+                if (n.Contains("grass") || n.Contains("ground") || n.Contains("lawn")) return Effect.GrassStep;
+                if (n.Contains("tile") || n.Contains("bath")) return Effect.TileStep;
+                if (n.Contains("concrete") || n.Contains("patio") || n.Contains("pav") || n.Contains("garage"))
+                    return Effect.ConcreteStep;
+                if (n.Contains("wood") || n.Contains("floor")) return Effect.WoodStep;
+            }
+            return Effect.WoodStep;
+        }
+
+        public static void ActorStep(Vector3 feet, ref Effect surface, ref float nextProbe)
+        {
+            if (instance == null || instance.listener == null ||
+                (instance.listener.transform.position - feet).sqrMagnitude > 100f) return;
+            if (Time.time >= nextProbe)
+            {
+                nextProbe = Time.time + 0.65f;
+                if (Physics.Raycast(feet + Vector3.up * 0.2f, Vector3.down, out var hit, 0.65f, ~4,
+                    QueryTriggerInteraction.Ignore)) surface = SurfaceStep(hit.collider);
+            }
+            Play(surface, feet, 0.32f);
         }
 
         private void Update()
@@ -113,12 +139,16 @@ namespace PartyQuest
             var samples = new float[(int)(rate * duration)];
             uint seed = (uint)(371 + (int)effect * 1297);
             float low = 0f;
-            float tone = effect == Effect.TileStep ? 370f : effect == Effect.GrassStep ? 100f : 175f;
+            float tone = effect == Effect.TileStep ? 370f : effect == Effect.GrassStep ? 100f :
+                effect == Effect.CarpetStep ? 85f : effect == Effect.ConcreteStep ? 245f :
+                effect == Effect.StairStep ? 210f : 175f;
             for (int i = 0; i < samples.Length; i++)
             {
                 seed = 1664525u * seed + 1013904223u;
                 float noise = ((seed >> 8) / 16777215f) * 2f - 1f;
-                low += 0.18f * (noise - low);
+                float filter = effect == Effect.CarpetStep ? 0.08f :
+                    effect == Effect.TileStep || effect == Effect.ConcreteStep ? 0.32f : 0.18f;
+                low += filter * (noise - low);
                 float t = i / (float)rate;
                 float env = Mathf.Min(1f, i / 70f) * Mathf.Exp(-t * (effect == Effect.Door ? 12f : 35f));
                 float oscillation = Mathf.Sin(2f * Mathf.PI * (tone * t - 80f * t * t));

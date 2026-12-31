@@ -132,6 +132,8 @@ namespace PartyQuest
         public Rigidbody Body => body;
         public Collider[] Shapes => shapes;
         public bool Tracked => tracked;
+        public float TrackingSampleAgeMs => tracked && lastSample > 0
+            ? Mathf.Max(0f, (float)(Time.unscaledTimeAsDouble - lastSample) * 1000f) : 0f;
         public bool InContact => contactCount > 0;
         public void SetLoaded(bool value) => loaded = value;
 
@@ -341,6 +343,15 @@ namespace PartyQuest
             contactCount++;
             if (c.relativeVelocity.sqrMagnitude > 1.4f)
                 PlayContact(Mathf.Min(0.4f, c.relativeVelocity.magnitude * 0.07f));
+        }
+        private void OnCollisionStay(Collision c)
+        {
+            if (body == null || c.collider == null || c.contactCount == 0) return;
+            var character = CharacterContacts.FromCollider(c.collider);
+            if (character == null) return;
+            Vector3 normal = c.GetContact(0).normal;
+            float speed = Mathf.Max(0f, -Vector3.Dot(body.linearVelocity, normal));
+            if (speed > 0f) character.Push(-normal * speed, c.GetContact(0).point);
         }
         private void OnCollisionExit(Collision c) { contactCount = Mathf.Max(0, contactCount - 1); }
         private void OnDestroy() { if (visual != null) Destroy(visual.gameObject); }

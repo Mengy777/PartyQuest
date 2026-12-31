@@ -77,9 +77,10 @@ namespace PartyQuest
             root = new GameObject("Map selection");
             root.transform.SetPositionAndRotation(head.position + forward * 1.6f, Quaternion.LookRotation(forward, Vector3.up));
 
-            var panel = CreateMaterial(new Color(0.035f, 0.055f, 0.085f));
-            var normal = CreateMaterial(new Color(0.12f, 0.19f, 0.26f));
-            var selected = CreateMaterial(new Color(0.04f, 0.36f, 0.32f));
+            var panel = CreateMaterial(new Color(0.035f, 0.055f, 0.085f, 0.76f));
+            panel.renderQueue = 2990;
+            var normal = CreateMaterial(new Color(0.12f, 0.19f, 0.26f, 0.91f));
+            var selected = CreateMaterial(new Color(0.04f, 0.36f, 0.32f, 0.95f));
             var disabled = CreateMaterial(new Color(0.09f, 0.12f, 0.16f));
             var accent = CreateMaterial(new Color(0.15f, 0.70f, 0.61f));
             textMaterial = CreateMaterial(Color.white, true);
@@ -155,7 +156,7 @@ namespace PartyQuest
                     WorldSave.Exists ? normal : disabled, Color.white, 0.10f);
                 effectsButton = Button("Effects: " + ComfortSettings.EffectsLabel, 0.01f, 1.12f, normal, Color.white, 0.10f);
                 ambienceButton = Button("Ambience: " + ComfortSettings.AmbienceLabel, -0.11f, 1.12f, normal, Color.white, 0.10f);
-                Label(string.IsNullOrEmpty(status) ? PerformanceMonitor.FramesPerSecond.ToString("F0") + " FPS" : status, new Vector3(0, -0.27f, -0.024f), 1.10f, 0.038f, Color.white);
+                Label(string.IsNullOrEmpty(status) ? PerformanceMonitor.FramesPerSecond.ToString("F0") + " FPS  |  P95 " + PerformanceMonitor.P95Milliseconds.ToString("F1") + " ms" : status, new Vector3(0, -0.27f, -0.024f), 1.10f, 0.038f, Color.white);
                 backButton = Button("Back", -0.44f, 0.48f, normal, Color.white, 0.095f, -0.29f);
                 closeButton = Button("Close", -0.44f, 0.48f, normal, Color.white, 0.095f, 0.29f);
                 RebuildLabels();
@@ -216,8 +217,8 @@ namespace PartyQuest
             var material = new Material(shader);
             material.SetColor("_Color", color);
             material.SetFloat("_UseAtlas", atlas ? 1 : 0);
-            material.SetFloat("_ZWrite", atlas ? 0 : 1);
-            material.renderQueue = atlas ? 3100 : 2000;
+            material.SetFloat("_ZWrite", 0);
+            material.renderQueue = atlas ? 3100 : 3000;
             materials.Add(material);
             return material;
         }
@@ -406,6 +407,19 @@ namespace PartyQuest
             if (hit.collider == settingsButton) { settingsPage = true; RebuildPage(); return; }
             if (hit.collider == baseButton) Choose(MapVariant.Base);
             else if (hit.collider == winterButton && world.WinterAvailable) Choose(MapVariant.Winter);
+        }
+
+        public bool PointerEnd(Vector3 origin, Vector3 direction, out Vector3 end)
+        {
+            end = origin + direction * 2f;
+            if (!IsOpen) return false;
+            var plane = new Plane(root.transform.forward, root.transform.position);
+            float distance = 2f;
+            if (plane.Raycast(new Ray(origin, direction), out float planeDistance) && planeDistance <= 5f)
+                distance = planeDistance;
+            end = origin + direction * distance;
+            if (Physics.Raycast(origin, direction, out var hit, distance, ~4, QueryTriggerInteraction.Ignore)) end = hit.point;
+            return true;
         }
 
         private void RebuildPage()

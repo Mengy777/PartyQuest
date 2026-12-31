@@ -37,11 +37,11 @@ namespace PartyQuest
             ready = true;
         }
 
-        public int Count(bool characters) => characters ? (library != null ? library.Names.Count : 0) : catalog.Count;
+        public int Count(bool characters) => characters ? (library != null ? library.NpcCount : 0) : catalog.Count;
         public string NameAt(bool characters, int index)
         {
             if (index < 0 || index >= Count(characters)) return "";
-            return characters ? library.Names[index] : catalog[index] != null ? catalog[index].name : "";
+            return characters ? library.Names[library.NpcIndex(index)] : catalog[index] != null ? catalog[index].name : "";
         }
 
         private bool Placement(bool character, out Vector3 position, out Quaternion rotation)
@@ -77,12 +77,14 @@ namespace PartyQuest
         public string Spawn(bool characters, int index)
         {
             if (!Placement(characters, out var point, out var rotation)) return "No clear floor ahead";
-            return SpawnAt(characters, index, characters ? point : point + Vector3.up * 0.20f, rotation);
+            int sourceIndex = characters && library != null ? library.NpcIndex(index) : index;
+            return SpawnAt(characters, sourceIndex, characters ? point : point + Vector3.up * 0.20f, rotation);
         }
 
         public string SpawnAt(bool characters, int index, Vector3 point, Quaternion rotation)
         {
-            if (!ready || index < 0 || index >= Count(characters)) return "Unavailable";
+            if (!ready || index < 0 || (characters ? library == null || index >= library.Names.Count
+                || CharacterLibrary.IsPlayerAvatar(library.Names[index]) : index >= catalog.Count)) return "Unavailable";
             if (spawned.Count >= 24 || (characters && actors.Count >= 6)) return "Spawn limit reached";
             GameObject instance;
             if (characters)
@@ -111,7 +113,7 @@ namespace PartyQuest
                 item.PrepareSpawn();
             }
             spawned.Add(instance); spawnIndices.Add(index);
-            return "Spawned " + NameAt(characters, index);
+            return "Spawned " + (characters ? library.Names[index] : catalog[index].name);
         }
 
         public HouseActor RestoreActor(int index, Vector3 point, Quaternion rotation)

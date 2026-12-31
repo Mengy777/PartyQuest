@@ -430,6 +430,9 @@ namespace PartyQuest
             private readonly PhysicalHandDriver driver;
             private WristCalibration calibration;
             private Grabbable held;
+            private CharacterContacts heldCharacter;
+            private LineRenderer menuRay;
+            private Material menuRayMaterial;
             private bool triggerDown, gripDown, wasContact;
             private float gripValue, triggerValue, thumbValue, nextContactPulse;
 
@@ -471,7 +474,9 @@ namespace PartyQuest
             public void LoseTracking()
             {
                 driver.SetTracked(false);
+                if (menuRay != null) menuRay.enabled = false;
                 if (held != null) { held.ReleaseHand(driver); held = null; }
+                if (heldCharacter != null) { heldCharacter.ReleaseGrip(driver); heldCharacter = null; }
                 marker.SetActive(false);
                 haveContactSample = false;
                 triggerDown = gripDown = wasContact = false;
@@ -507,6 +512,7 @@ namespace PartyQuest
             {
                 if (!Tracked) return;
                 UpdatePointer();
+                UpdateMenuRay(menu);
                 MoveDoors();
                 float blend = 1f - Mathf.Exp(-18f * Time.deltaTime);
                 gripValue = Mathf.Lerp(gripValue, grip.ReadValue<float>(), blend);
@@ -523,6 +529,7 @@ namespace PartyQuest
                 if (menu.IsOpen)
                 {
                     if (held != null) { held.ReleaseHand(driver); held = null; }
+                    if (heldCharacter != null) { heldCharacter.ReleaseGrip(driver); heldCharacter = null; }
                     if (pressing && !triggerDown) menu.SelectAt(AimPose.position, AimPose.forward);
                     triggerDown = pressing; gripDown = grip.ReadValue<float>() > 0.65f;
                     return;
@@ -530,14 +537,30 @@ namespace PartyQuest
                 bool gripping = grip.ReadValue<float>() > 0.65f;
                 if (gripping && !gripDown && held == null)
                 {
-                    var nearest = InteractionQueries.NearestItem(Visual.position + Visual.forward * 0.07f, 0.24f, driver);
-                    if (nearest != null && nearest.TryHold(driver)) { held = nearest; Pulse(0.35f, 0.05f); }
+                    Vector3 grabPoint = Visual.position + Visual.forward * 0.07f;
+                    var life = UnityEngine.Object.FindFirstObjectByType<HouseLife>();
+                    held = life != null ? life.TakeCarriedNear(driver, grabPoint) : null;
+                    if (held != null) Pulse(0.35f, 0.05f);
+                    else
+                    {
+                        var nearest = InteractionQueries.NearestItem(grabPoint, 0.24f, driver);
+                        if (nearest != null && nearest.TryHold(driver)) { held = nearest; Pulse(0.35f, 0.05f); }
+                        else
+                        {
+                            heldCharacter = CharacterContacts.TryGrip(driver, grabPoint, 0.14f);
+                            if (heldCharacter != null) Pulse(0.25f, 0.04f);
+                        }
+                    }
                 }
                 gripDown = gripping;
                 if (held != null && !gripping)
                 {
-                    held.ReleaseHand(driver); held = null; Pulse(0.18f, 0.035f);
+                    var life = UnityEngine.Object.FindFirstObjectByType<HouseLife>();
+                    if (life == null || !life.OfferToNearbyActor(held, driver)) held.ReleaseHand(driver);
+                    held = null; Pulse(0.18f, 0.035f);
                 }
+                if (heldCharacter != null && !gripping)
+                { heldCharacter.ReleaseGrip(driver); heldCharacter = null; }
                 if (pressing && !triggerDown)
                 {
                     // Controls are operated at the hand, with no distant door toggle.
@@ -545,6 +568,34 @@ namespace PartyQuest
                         Pulse(0.25f, 0.05f);
                 }
                 triggerDown = pressing;
+            }
+
+            private void UpdateMenuRay(MapSelectionMenu menu)
+            {
+                if (!canTeleport) return;
+                bool show = menu.IsOpen && menu.PointerEnd(AimPose.position, AimPose.forward, out _);
+                if (!show) { if (menuRay != null) menuRay.enabled = false; return; }
+                if (menuRay == null)
+                {
+                    var shader = Resources.Load<Shader>("PartyQuestMenu");
+                    if (shader == null) return;
+                    var line = new GameObject("Menu pointer");
+                    menuRay = line.AddComponent<LineRenderer>();
+                    menuRay.positionCount = 2; menuRay.useWorldSpace = true;
+                    menuRay.startWidth = 0.004f; menuRay.endWidth = 0.002f;
+                    menuRay.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    menuRay.receiveShadows = false;
+                    menuRayMaterial = new Material(shader);
+                    menuRayMaterial.SetColor("_Color", new Color(0.35f, 0.94f, 0.83f, 0.85f));
+                    menuRayMaterial.SetFloat("_ZWrite", 0);
+                    menuRayMaterial.SetFloat("_UseAtlas", 0);
+                    menuRayMaterial.renderQueue = 3101;
+                    menuRay.sharedMaterial = menuRayMaterial;
+                }
+                menu.PointerEnd(AimPose.position, AimPose.forward, out var end);
+                menuRay.enabled = true;
+                menuRay.SetPosition(0, AimPose.position + AimPose.forward * 0.04f);
+                menuRay.SetPosition(1, end);
             }
 
             public void Pulse(float amplitude, float duration)
@@ -591,6 +642,9 @@ namespace PartyQuest
             public void Dispose()
             {
                 if (held != null) held.ReleaseHand(driver);
+                if (heldCharacter != null) heldCharacter.ReleaseGrip(driver);
+                if (menuRay != null) UnityEngine.Object.Destroy(menuRay.gameObject);
+                if (menuRayMaterial != null) UnityEngine.Object.Destroy(menuRayMaterial);
                 if (driver != null) UnityEngine.Object.Destroy(driver.gameObject);
                 if (Pose != null) UnityEngine.Object.Destroy(Pose.gameObject);
                 if (AimPose != null) UnityEngine.Object.Destroy(AimPose.gameObject);

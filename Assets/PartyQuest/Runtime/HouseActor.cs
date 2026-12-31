@@ -9,12 +9,24 @@ namespace PartyQuest
         public CharacterRig Rig { get; private set; }
         public string CharacterName { get; private set; }
         public bool CanChat => !localPause && !globalPause && state == State.Idle && carried == null;
-        public bool Seated => state == State.Seated || state == State.Sitting;
+        public bool Seated => state == State.Seated || state == State.Sitting || state == State.Standing;
         public bool IsPaused => localPause;
         public bool IsSpawned { get; private set; }
+        public bool IsFrank => !IsSpawned && string.Equals(CharacterName, "frank", System.StringComparison.OrdinalIgnoreCase);
         public int RosterIndex { get; private set; }
         public Vector3 SavePosition => Seated && stop != null ? stop.approach : transform.position;
         public void MarkSpawned() => IsSpawned = true;
+
+        public void SeatAtAssignedChair()
+        {
+            if (!IsFrank || life == null || agent == null) return;
+            var chair = life.Reserve(this, LifeActivity.Seat);
+            if (chair == null || !chair.frankOnly) { life.Release(this); return; }
+            stop = chair; activity = LifeActivity.Seat; state = State.Seated; sit = 1f;
+            agent.enabled = false;
+            transform.SetPositionAndRotation(chair.seat, Quaternion.LookRotation(-chair.facing, Vector3.up));
+            remaining = 65f;
+        }
 
         public void RestorePose(Vector3 point, Quaternion rotation, bool seated, bool paused)
         {
@@ -32,7 +44,16 @@ namespace PartyQuest
             remaining = 3f; UpdateAgentPause();
         }
         public LifeActivity Activity => activity;
-        private enum State { Idle, Walk, Act, Sitting, Seated, Chat, Follow }
+        public HouseLife Life => life;
+        public int CarriedSnapshotId => carried != null ? carried.SnapshotId : -1;
+        public bool RestoreCarried(Grabbable item)
+        {
+            if (item == null || carried != null || Rig == null) return false;
+            Rig.SetNpcPose(sit, 0f, gaitPhase, false, Vector3.zero, 1f, 0f);
+            if (!item.TakeForNpc(Rig.NpcGrip)) return false;
+            carried = item; return true;
+        }
+        private enum State { Idle, Walk, Act, Sitting, Seated, Standing, Chat, Follow }
         private State state;
         private LifeActivity activity;
         private HouseLife life;
@@ -42,8 +63,29 @@ namespace PartyQuest
         private HouseActor partner;
         private Transform follow;
         private Grabbable carried;
+        private Grabbable assisting;
+        private Transform assistTarget;
+        private Vector3 assistLocal;
+        public bool CanAssist => CanChat && !physicsControlled && !Seated && assisting == null;
         private TextMesh speech;
         private float clock, remaining, sit, carry, walk, nextPlan, nextCheck, stuck, chatStart;
+        private float gaitPhase, nextLook, lookUntil, lookCooldown;
+        private int stairDirection, lastFootfall;
+        private WorldAudio.Effect footSurface = WorldAudio.Effect.WoodStep;
+        private float nextFootProbe;
+        private Vector3 lookPoint, smoothLook, lookVelocity;
+        private bool hasLook;
+        private bool physicsControlled;
+        private Quaternion lastFacing;
+        private float turnMotion;
+        private string blockedBy = "";
+        private float blockedSince = -1f, nextDetour;
+        private int detourAttempts;
+        private bool detouring;
+        public string NavigationDebug => agent == null ? "no agent" : !agent.enabled ? "agent disabled" :
+            !agent.isOnNavMesh ? "off mesh" : "stopped=" + agent.isStopped + " velocity=" + agent.velocity
+            + " desired=" + agent.desiredVelocity + " remaining=" + agent.remainingDistance
+            + " path=" + agent.pathStatus + " destination=" + destination + " stairs=" + stairDirection + " blocked=" + blockedBy;
         private Vector3 destination, lastPosition;
         private bool localPause, globalPause, initialized, commandFollow;
         private static readonly Collider[] Hits = new Collider[24];
@@ -71,6 +113,7 @@ namespace PartyQuest
                 agent.avoidancePriority = 30 + index % 50;
             }
             clock = index * 1.71f;
+            lastFacing = transform.rotation;
             remaining = 2f + index % 6;
             state = State.Idle; activity = LifeActivity.Roam;
             nextCheck = Time.time + 1f;
@@ -85,10 +128,22 @@ namespace PartyQuest
             return agent.CalculatePath(point, checkPath) && checkPath.status == NavMeshPathStatus.PathComplete;
         }
 
+        public bool NavigateTo(Vector3 point)
+        {
+            localPause = false;
+            LeaveActivity();
+            activity = LifeActivity.Roam;
+            return Go(point);
+        }
+
         private bool Go(Vector3 point)
         {
             if (!CanReach(point)) return false;
+            life.ReleaseStairPass(this);
             destination = point;
+            detouring = false; detourAttempts = 0; blockedSince = -1f; nextDetour = 0f;
+            stairDirection = point.y - transform.position.y > 1.5f ? 1 :
+                transform.position.y - point.y > 1.5f ? -1 : 0;
             agent.isStopped = false;
             agent.SetPath(checkPath);
             state = State.Walk;
@@ -99,14 +154,46 @@ namespace PartyQuest
         public void ApplyGlobalPause(bool value)
         {
             globalPause = value;
+            if (value && life != null) life.ReleaseStairPass(this);
             UpdateAgentPause();
+        }
+
+        public void Push(Vector3 displacement)
+        {
+            if (agent == null || !agent.enabled || !agent.isOnNavMesh || Seated) return;
+            displacement.y = 0f;
+            if (displacement.sqrMagnitude < 0.000001f) return;
+            var filter = new NavMeshQueryFilter { agentTypeID = life.Navigation.AgentType, areaMask = NavMesh.AllAreas };
+            if (NavMesh.Raycast(transform.position, transform.position + displacement, out _, filter)) return;
+            agent.Move(displacement);
+        }
+
+        public void SuspendForPhysics()
+        {
+            physicsControlled = true;
+            if (assisting != null) EndAssist(assisting);
+            life.Release(this); life.ReleaseStairPass(this);
+            stairDirection = 0; stop = null; partner = null;
+            if (carried != null) DropItem();
+            if (agent != null && agent.enabled) agent.enabled = false;
+        }
+
+        public bool ResumeFromPhysics(Vector3 point, Quaternion rotation)
+        {
+            if (agent == null) return false;
+            transform.SetPositionAndRotation(point, rotation);
+            agent.enabled = true;
+            if (!agent.isOnNavMesh) { agent.enabled = false; return false; }
+            agent.Warp(point); state = State.Idle; activity = LifeActivity.Roam;
+            physicsControlled = false; sit = 0f; walk = 0f; remaining = 2f;
+            UpdateAgentPause(); return true;
         }
 
         private void UpdateAgentPause()
         {
             if (agent != null && agent.enabled && agent.isOnNavMesh)
                 agent.isStopped = localPause || globalPause || state == State.Idle || state == State.Act
-                    || state == State.Chat || state == State.Sitting || state == State.Seated;
+                    || state == State.Chat || state == State.Sitting || state == State.Seated || state == State.Standing;
         }
 
         public bool PlaceAt(Vector3 point)
@@ -157,6 +244,9 @@ namespace PartyQuest
 
         private void LeaveActivity()
         {
+            if (assisting != null) EndAssist(assisting);
+            if (life != null) life.ReleaseStairPass(this);
+            stairDirection = 0;
             if (Seated) StandUp();
             life.Release(this); stop = null; partner = null;
             if (carried != null) DropItem();
@@ -180,29 +270,91 @@ namespace PartyQuest
             if (!initialized) return;
             float dt = Time.deltaTime;
             clock += dt;
+            if (physicsControlled)
+            { Rig.SetNpcPose(0f, 0f, gaitPhase, false, Vector3.zero, 0f, 0f); return; }
+            if (assisting != null && state == State.Idle)
+            {
+                // The object updates the reachable hand target while it is supported.
+                remaining = Mathf.Max(remaining, 1f);
+            }
             if (!localPause && !globalPause)
             {
                 remaining -= dt;
                 if (state == State.Idle) Idle();
                 else if (state == State.Follow) FollowPlayer();
                 else if (state == State.Walk) Walk();
-                else if (state == State.Sitting || state == State.Seated) Sit();
+                else if (Seated) Sit();
                 else if (state == State.Act) Act();
                 else if (state == State.Chat) Chat();
             }
             Vector3 velocity = agent != null && agent.enabled && agent.isOnNavMesh ? agent.velocity : Vector3.zero;
-            walk = Mathf.MoveTowards(walk, Mathf.Clamp01(velocity.magnitude), dt * 3f);
-            sit = Mathf.MoveTowards(sit, Seated ? 1f : 0f, dt * 2f);
+            walk = Mathf.MoveTowards(walk, Mathf.Clamp01(velocity.magnitude), dt * 2.5f);
+            gaitPhase += dt * Mathf.Lerp(3.2f, 7.2f, walk) * walk;
+            int footfall = Mathf.FloorToInt(gaitPhase / Mathf.PI);
+            if (footfall != lastFootfall && walk > 0.35f)
+                WorldAudio.ActorStep(transform.position, ref footSurface, ref nextFootProbe);
+            lastFootfall = footfall;
+            float turn = dt > 0.001f ? Vector3.SignedAngle(lastFacing * Vector3.forward,
+                transform.forward, Vector3.up) / (180f * dt) : 0f;
+            turnMotion = Mathf.Lerp(turnMotion, Mathf.Clamp(turn, -1f, 1f), 1f - Mathf.Exp(-8f * dt));
+            lastFacing = transform.rotation;
+            sit = Mathf.MoveTowards(sit, Seated && state != State.Standing ? 1f : 0f, dt * 2f);
             carry = Mathf.MoveTowards(carry, carried != null ? 1f : 0f, dt * 3f);
-            bool gaze = partner != null && (state == State.Chat || activity == LifeActivity.Conversation);
-            Vector3 target = gaze ? partner.transform.position + Vector3.up * 1.55f : Vector3.zero;
-            var camera = life.View;
-            if (!gaze && camera != null && (camera.transform.position - transform.position).sqrMagnitude < 6.25f)
-            { gaze = true; target = camera.transform.position; }
-            if (!gaze && stop != null && (state == State.Act || Seated))
-            { gaze = true; target = stop.center + Vector3.up * 0.8f; }
-            Rig.SetNpcPose(sit, walk, clock, gaze, target, carry, state == State.Chat ? 1f : 0f);
+            UpdateGaze(dt);
+            Rig.SetNpcPose(sit, walk, gaitPhase, hasLook, smoothLook, carry, state == State.Chat ? 1f : 0f, turnMotion);
             UpdateSpeech();
+        }
+
+        private void UpdateGaze(float dt)
+        {
+            float now = Time.time;
+            Vector3 eye = transform.position + Vector3.up * 1.6f;
+            if (partner != null && (state == State.Chat || activity == LifeActivity.Conversation))
+            { lookPoint = partner.transform.position + Vector3.up * 1.55f; lookUntil = now + 0.4f; }
+            else if (now >= nextLook)
+            {
+                nextLook = now + Random.Range(2.4f, 5.8f);
+                lookUntil = now + Random.Range(1.0f, 2.6f);
+                lookPoint = eye + Quaternion.AngleAxis(Random.Range(-38f, 38f), Vector3.up) * transform.forward * 3f;
+                if (stop != null && (state == State.Act || Seated) && Random.value < 0.55f)
+                    lookPoint = stop.center + Vector3.up * 0.8f;
+                else
+                {
+                    var camera = life.View;
+                    Vector3 playerDir = camera != null ? eye - camera.transform.position : Vector3.zero;
+                    bool attentive = camera != null && playerDir.sqrMagnitude < 5.3f
+                        && Vector3.Dot(camera.transform.forward, playerDir.normalized) > 0.87f;
+                    if (attentive && now >= lookCooldown && Random.value < 0.65f)
+                    { lookPoint = camera.transform.position; lookCooldown = now + 9f; }
+                    else if (Random.value < 0.45f)
+                    {
+                        float best = 16f;
+                        foreach (var other in life.Actors)
+                        {
+                            if (other == null || other == this) continue;
+                            Vector3 d = other.transform.position - transform.position;
+                            if (d.sqrMagnitude >= best || Vector3.Dot(transform.forward, d.normalized) < 0.15f) continue;
+                            best = d.sqrMagnitude; lookPoint = other.transform.position + Vector3.up * 1.55f;
+                        }
+                    }
+                }
+            }
+            hasLook = now < lookUntil;
+            if (!hasLook) lookPoint = eye + transform.forward * 3f;
+            if (smoothLook == Vector3.zero) smoothLook = lookPoint;
+            smoothLook = Vector3.SmoothDamp(smoothLook, lookPoint, ref lookVelocity, 0.22f, 12f, dt);
+        }
+
+        private bool WaitForStairs()
+        {
+            if (stairDirection == 0) return false;
+            float y = transform.position.y;
+            if ((stairDirection > 0 && y >= 3.10f) || (stairDirection < 0 && y <= 0.28f))
+            { life.ReleaseStairPass(this); stairDirection = 0; return false; }
+            Vector3 entry = stairDirection > 0 ? new Vector3(-0.65f, 0, 3.65f) : new Vector3(-0.65f, 0, 0.0f);
+            Vector3 delta = transform.position - entry; delta.y = 0;
+            if (delta.sqrMagnitude > 3.2f && (y < 0.4f || y > 2.9f)) return false;
+            return !life.RequestStairPass(this);
         }
 
         private void Idle()
@@ -222,10 +374,27 @@ namespace PartyQuest
             if (agent.pathPending) return;
             if (agent.pathStatus != NavMeshPathStatus.PathComplete)
             { LeaveActivity(); remaining = 3f; return; }
+            if (WaitForStairs()) { agent.isStopped = true; nextCheck = Time.time + 2f; return; }
+            if (detouring && agent.remainingDistance <= 0.18f)
+            {
+                detouring = false;
+                if (!CanReach(destination)) { LeaveActivity(); remaining = 2f; return; }
+                agent.SetPath(checkPath); blockedSince = -1f;
+            }
             Vector3 v = agent.desiredVelocity; v.y = 0f;
             if (v.sqrMagnitude > 0.03f)
                 transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(v), 150f * Time.deltaTime);
             bool blocked = CheckDoorAndObstacle(v.sqrMagnitude > 0.03f ? v.normalized : transform.forward);
+            if (blocked)
+            {
+                if (blockedSince < 0f) blockedSince = Time.time;
+                if (stairDirection == 0 && !detouring && Time.time - blockedSince > 0.8f && Time.time >= nextDetour)
+                {
+                    nextDetour = Time.time + 1.2f;
+                    if (TryDetour(v.sqrMagnitude > 0.03f ? v.normalized : transform.forward)) blocked = false;
+                }
+            }
+            else blockedSince = -1f;
             agent.isStopped = blocked;
             if (agent.remainingDistance <= 0.16f && (!agent.hasPath || agent.velocity.sqrMagnitude < 0.08f))
             { Arrive(); return; }
@@ -239,8 +408,39 @@ namespace PartyQuest
             }
         }
 
+        private bool TryDetour(Vector3 forward)
+        {
+            if (detourAttempts >= 4) return false;
+            detourAttempts++;
+            Vector3 side = Vector3.Cross(Vector3.up, forward).normalized;
+            for (int i = 0; i < 4; i++)
+            {
+                float sign = ((i + detourAttempts) & 1) == 0 ? 1f : -1f;
+                float width = i < 2 ? 0.72f : 1.15f;
+                Vector3 p = transform.position + side * (sign * width) + forward * 0.32f;
+                if (!life.Navigation.Sample(p, 0.4f, out p) || !CanReach(p)) continue;
+                Vector3 dir = p - transform.position; dir.y = 0f;
+                if (dir.sqrMagnitude < 0.16f) continue;
+                int count = Physics.CapsuleCastNonAlloc(transform.position + Vector3.up * 0.38f,
+                    transform.position + Vector3.up * 1.4f, 0.17f, dir.normalized, CastHits, dir.magnitude,
+                    ~4, QueryTriggerInteraction.Ignore);
+                bool clear = true;
+                for (int j = 0; j < count; j++)
+                {
+                    var c = CastHits[j].collider;
+                    if (c == null || c.name == "Reverse collision" || c.transform.IsChildOf(transform)
+                        || c.GetComponent<FloorSurface>() != null || c.GetComponentInParent<CharacterContacts>() != null) continue;
+                    clear = false; break;
+                }
+                if (!clear) continue;
+                agent.SetPath(checkPath); detouring = true; stuck = 0f; nextCheck = Time.time + 2f; return true;
+            }
+            return false;
+        }
+
         private bool CheckDoorAndObstacle(Vector3 direction)
         {
+            blockedBy = "";
             Vector3 a = transform.position + Vector3.up * 0.35f;
             Vector3 b = transform.position + Vector3.up * 1.42f;
             int count = Physics.CapsuleCastNonAlloc(a, b, 0.18f, direction, CastHits, 0.48f, ~4, QueryTriggerInteraction.Ignore);
@@ -248,7 +448,7 @@ namespace PartyQuest
             for (int i = 0; i < count; i++)
             {
                 var c = CastHits[i].collider;
-                if (c == null || c.transform.IsChildOf(transform) || c.GetComponent<FloorSurface>() != null
+                if (c == null || c.name == "Reverse collision" || c.transform.IsChildOf(transform) || c.GetComponent<FloorSurface>() != null
                     || c.GetComponentInParent<CharacterContacts>() != null) continue;
                 var door = c.GetComponentInParent<DoorHinge>();
                 if (door != null)
@@ -256,13 +456,14 @@ namespace PartyQuest
                     door.OpenForNpc();
                     if (!door.PassageOpen) blocked = true;
                 }
-                else blocked = true;
+                else { blocked = true; blockedBy = c.name; }
             }
             return blocked;
         }
 
         private void Arrive()
         {
+            life.ReleaseStairPass(this); stairDirection = 0;
             agent.isStopped = true; agent.ResetPath();
             if (activity == LifeActivity.Conversation && partner != null)
             { state = State.Chat; remaining = 12f; chatStart = Time.time; return; }
@@ -283,14 +484,20 @@ namespace PartyQuest
 
         private void Sit()
         {
-            if (state == State.Sitting && stop != null)
+            if ((state == State.Sitting || state == State.Standing) && stop != null)
             {
                 transform.position = Vector3.Lerp(stop.approach, stop.seat, sit);
-                if (sit >= 0.99f) state = State.Seated;
+                if (state == State.Sitting && sit >= 0.99f) state = State.Seated;
+                if (state == State.Standing)
+                {
+                    if (sit > 0.01f) return;
+                    StandUp(); life.Release(this); stop = null;
+                    state = State.Idle; activity = LifeActivity.Roam; remaining = 2f; return;
+                }
             }
+            if (stop != null && stop.frankOnly) { remaining = Mathf.Max(remaining, 10f); return; }
             if (remaining > 0f) return;
-            StandUp(); life.Release(this); stop = null;
-            state = State.Idle; activity = LifeActivity.Roam; remaining = 2f;
+            state = State.Standing;
         }
 
         private void Act()
@@ -323,12 +530,76 @@ namespace PartyQuest
                 if (!life.Navigation.Sample(p + Vector3.up * 0.15f, 0.8f, out p) || !CanReach(p))
                 { agent.isStopped = true; return; }
                 if ((p - transform.position).sqrMagnitude < 0.8f) { agent.isStopped = true; return; }
-                destination = p; agent.SetPath(checkPath);
+                destination = p;
+                if (stairDirection == 0)
+                    stairDirection = p.y - transform.position.y > 1.5f ? 1 : transform.position.y - p.y > 1.5f ? -1 : 0;
+                agent.SetPath(checkPath);
             }
+            if (WaitForStairs()) { agent.isStopped = true; return; }
             Vector3 d = agent.desiredVelocity; d.y = 0;
             if (d.sqrMagnitude > 0.03f)
                 transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(d), 150f * Time.deltaTime);
             agent.isStopped = CheckDoorAndObstacle(d.sqrMagnitude > 0.03f ? d.normalized : transform.forward);
+        }
+
+        public bool BeginAssist(Grabbable item, Vector3 point)
+        {
+            if (!CanAssist || item == null) return false;
+            if (assistTarget == null)
+            {
+                assistTarget = new GameObject("Assistance hand target").transform;
+                assistTarget.SetParent(transform, false);
+            }
+            assistLocal = item.transform.InverseTransformPoint(point);
+            assistTarget.SetPositionAndRotation(point, Quaternion.LookRotation(transform.forward, Vector3.up));
+            assisting = item; Rig.SetNpcAssistTarget(assistTarget);
+            return true;
+        }
+
+        public bool UpdateAssist(Grabbable item, out Vector3 point)
+        {
+            point = Vector3.zero;
+            if (assisting != item || assistTarget == null || physicsControlled || localPause || globalPause) return false;
+            point = item.transform.TransformPoint(assistLocal);
+            Vector3 shoulder = transform.position + Vector3.up * 1.4f + transform.right * 0.18f;
+            if ((point - shoulder).sqrMagnitude > 0.78f * 0.78f) return false;
+            assistTarget.SetPositionAndRotation(point, Quaternion.LookRotation(transform.forward, Vector3.up));
+            return true;
+        }
+
+        public void EndAssist(Grabbable item)
+        {
+            if (assisting != item) return;
+            assisting = null;
+            if (Rig != null) Rig.SetNpcAssistTarget(null);
+        }
+
+        public float CarriedDistanceSquared(Vector3 point)
+        {
+            return carried != null && Rig != null && Rig.NpcGrip != null
+                ? (Rig.NpcGrip.position - point).sqrMagnitude : float.PositiveInfinity;
+        }
+
+        public Grabbable TakeCarried(PhysicalHandDriver hand)
+        {
+            if (carried == null || !carried.TransferFromNpc(hand)) return null;
+            var item = carried; carried = null;
+            return item;
+        }
+
+        public bool CanReceiveItem(Vector3 point, float radius)
+        {
+            return carried == null && !physicsControlled && Rig != null && Rig.NpcGrip != null
+                && (Rig.NpcGrip.position - point).sqrMagnitude <= radius * radius;
+        }
+
+        public bool ReceiveItem(Grabbable item, PhysicalHandDriver hand)
+        {
+            if (item == null || !item.CanTransferFrom(hand) || !CanReceiveItem(item.transform.position, 0.55f)) return false;
+            item.ReleaseHand(hand);
+            if (!item.TakeForNpc(Rig.NpcGrip)) return false;
+            carried = item;
+            return true;
         }
 
         private void DropItem()

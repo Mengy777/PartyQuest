@@ -54,6 +54,8 @@ Shader "PartyQuest/Water"
                 }
                 float caustic = pow(saturate(1 - abs(a.x + b.y) * 2.8), 5);
                 color += float3(0.025, 0.12, 0.13) * caustic;
+                float glint = pow(saturate(dot(reflect(-normalize(float3(0.3, 1, 0.4)), n), view)), 64);
+                color += float3(0.10, 0.22, 0.25) * glint;
                 return float4(color, lerp(0.52, 0.94, fresnel));
             }
             ENDCG

@@ -152,6 +152,29 @@ namespace PartyQuest
             velocity = 0f; manualTime = 0f; npcCloseAt = 0f; automatic = false;
             ApplyPose();
         }
+        private string snapshotKey;
+        public string SnapshotKey
+        {
+            get
+            {
+                if (snapshotKey == null)
+                {
+                    Vector3 p = sliding && transform.parent != null ? transform.parent.TransformPoint(closedPosition) : transform.position;
+                    snapshotKey = name + "|" + Mathf.RoundToInt(p.x * 1000f) + "|" + Mathf.RoundToInt(p.y * 1000f)
+                        + "|" + Mathf.RoundToInt(p.z * 1000f);
+                }
+                return snapshotKey;
+            }
+        }
+        public float SnapshotAmount => sliding ? slideAmount : Mathf.Abs(angle) / 95f;
+        public void RestoreState(float amount, bool targetOpen)
+        {
+            amount = Mathf.Clamp01(amount);
+            open = targetOpen; velocity = 0f; npcCloseAt = 0f; manualTime = 0f;
+            if (sliding) slideAmount = amount; else angle = amount * 95f * direction;
+            automatic = Mathf.Abs(amount - (open ? 1f : 0f)) > 0.001f;
+            ApplyPose();
+        }
         public void SetDirection(float value) { direction = Mathf.Sign(value); }
         public void SetClosedRotation(float value)
         {
@@ -215,6 +238,7 @@ namespace PartyQuest
 
         private void ApplyPose()
         {
+            _ = SnapshotKey;
             if (sliding) transform.localPosition = closedPosition + slideOffset * slideAmount;
             else transform.localRotation = Quaternion.Euler(0, closedRotation + angle, 0);
         }
@@ -263,6 +287,7 @@ namespace PartyQuest
         private Vector3 homeLocalPosition;
         private Quaternion homeLocalRotation;
         public bool IsHeld => held;
+        public bool CanTransferFrom(PhysicalHandDriver hand) => held && physicalOwner == hand && secondaryOwner == null;
         private bool hasGripRotation;
         private Quaternion gripRotation;
         private PhysicalHandDriver physicalOwner, secondaryOwner;
@@ -272,6 +297,42 @@ namespace PartyQuest
         private Vector3 primaryStart, secondaryStart;
         private float primaryTime, secondaryTime;
         private bool initialized;
+        private float settleUntil, stableContactSince = -1f, lastSupport = -1f;
+        private HouseActor supportActor;
+        private HouseLife supportLife;
+        private float nextSupport;
+        public Vector3 ClosestPoint(Vector3 point)
+        {
+            Vector3 best = transform.position; float distance = float.MaxValue;
+            foreach (var shape in itemShapes)
+            {
+                if (shape == null || !shape.enabled || shape.isTrigger) continue;
+                Vector3 p = shape.ClosestPoint(point); float d = (p - point).sqrMagnitude;
+                if (d < distance) { distance = d; best = p; }
+            }
+            return best;
+        }
+        private void EndSupport()
+        {
+            if (supportActor != null) supportActor.EndAssist(this);
+            supportActor = null;
+        }
+        private void SupportLargeItem()
+        {
+            if (body == null || body.mass < 2f || !held || physicalOwner == null) { EndSupport(); return; }
+            if (supportActor != null)
+            {
+                if (!supportActor.UpdateAssist(this, out var point)) { EndSupport(); nextSupport = Time.time + 1f; return; }
+                body.AddForceAtPosition(Vector3.up * Mathf.Min(60f, body.mass * 9.81f * 0.45f), point, ForceMode.Force);
+                return;
+            }
+            if (Time.time < nextSupport) return;
+            nextSupport = Time.time + 0.5f;
+            if (supportLife == null) supportLife = FindFirstObjectByType<HouseLife>();
+            if (supportLife == null) return;
+            var candidate = supportLife.FindSupport(this, out var p);
+            if (candidate != null && candidate.BeginAssist(this, p)) supportActor = candidate;
+        }
         private void Awake() => Initialize();
 
         private void Initialize()
@@ -383,11 +444,11 @@ namespace PartyQuest
             // prevents a heavy object from drifting away from the hand.
             joint.xMotion = joint.yMotion = joint.zMotion = ConfigurableJointMotion.Limited;
             joint.linearLimit = new SoftJointLimit { limit = 0.10f };
-            float mass = Mathf.Clamp(body.mass, 0.1f, 8f);
+            float mass = Mathf.Clamp(body.mass, 0.1f, 18f);
             float reducedMass = mass * hand.Body.mass / (mass + hand.Body.mass);
             float spring = Mathf.Clamp(480f + mass * 100f, 490f, 1100f);
             float damping = 2f * Mathf.Sqrt(spring * reducedMass) * 1.05f;
-            var linear = new JointDrive { positionSpring = spring, positionDamper = damping, maximumForce = 140f };
+            var linear = new JointDrive { positionSpring = spring, positionDamper = damping, maximumForce = Mathf.Clamp(140f + mass * 9f, 140f, 300f) };
             joint.xDrive = joint.yDrive = joint.zDrive = linear;
             joint.angularXMotion = joint.angularYMotion = joint.angularZMotion = ConfigurableJointMotion.Free;
             if (lockRotation)
@@ -513,6 +574,7 @@ namespace PartyQuest
         {
             if (!held) return;
             held = false;
+            EndSupport();
             RemoveGripJoint(ref primaryJoint);
             RemoveGripJoint(ref secondaryJoint);
             if (physicalOwner != null)
@@ -534,6 +596,7 @@ namespace PartyQuest
             body.isKinematic = false;
             body.useGravity = !SandboxController.FloatItems;
             body.linearVelocity = Vector3.ClampMagnitude(velocity, 6f);
+            BeginSettling();
             WorldAudio.Play(WorldAudio.Effect.Grab, transform.position, 0.35f);
         }
 
@@ -560,8 +623,8 @@ namespace PartyQuest
                 && Quaternion.Angle(transform.rotation, rotation) < 2f) return true;
             transform.SetParent(null, true);
             body.position = position; body.rotation = rotation;
-            body.linearVelocity = Vector3.zero; body.angularVelocity = Vector3.zero;
             body.isKinematic = false; body.useGravity = !SandboxController.FloatItems;
+            body.linearVelocity = Vector3.zero; body.angularVelocity = Vector3.zero;
             body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
             return true;
         }
@@ -587,20 +650,51 @@ namespace PartyQuest
             return true;
         }
 
+        public bool TransferFromNpc(PhysicalHandDriver hand)
+        {
+            if (npcShapeStates == null || hand == null || !hand.Tracked) return false;
+            Vector3 position = transform.position;
+            ReleaseFromNpc(position);
+            return TryHold(hand);
+        }
+
         public void ReleaseFromNpc(Vector3 position)
         {
             if (npcShapeStates == null || body == null) return;
             transform.SetParent(null, true);
             body.position = position;
-            body.linearVelocity = Vector3.zero;
-            body.angularVelocity = Vector3.zero;
             held = false;
             body.isKinematic = false;
             body.useGravity = !SandboxController.FloatItems;
+            body.linearVelocity = Vector3.zero;
+            body.angularVelocity = Vector3.zero;
             body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
             for (int i = 0; i < itemShapes.Length; i++)
                 if (itemShapes[i] != null) itemShapes[i].enabled = npcShapeStates[i];
             npcShapeStates = null;
+            BeginSettling();
+        }
+
+        private void BeginSettling()
+        {
+            settleUntil = Time.time + 3f;
+            stableContactSince = -1f; lastSupport = -1f;
+        }
+        private void OnCollisionStay(Collision collision)
+        {
+            if (held || Time.time > settleUntil) return;
+            for (int i = 0; i < collision.contactCount; i++)
+                if (collision.GetContact(i).normal.y > 0.65f) { lastSupport = Time.time; break; }
+        }
+        private void SettleOnSupport()
+        {
+            if (body == null || body.isKinematic || held || Time.time > settleUntil || Time.time - lastSupport > 0.12f) return;
+            if (body.linearVelocity.sqrMagnitude > 0.025f || body.angularVelocity.sqrMagnitude > 0.09f)
+            { stableContactSince = -1f; return; }
+            if (stableContactSince < 0f) stableContactSince = Time.time;
+            body.linearVelocity *= 0.94f;
+            body.angularVelocity *= 0.90f;
+            if (Time.time - stableContactSince > 0.55f) { body.Sleep(); settleUntil = 0f; }
         }
 
         public void PrepareSpawn()
@@ -642,6 +736,8 @@ namespace PartyQuest
 
         private void FixedUpdate()
         {
+            SettleOnSupport();
+            SupportLargeItem();
             if (held && physicalOwner != null && physicalOwner.Tracked)
             {
                 AdvanceGrip(primaryJoint, primaryStart, ref primaryTime);
@@ -658,6 +754,7 @@ namespace PartyQuest
 
         private void OnDestroy()
         {
+            EndSupport();
             RemoveGripJoint(ref primaryJoint);
             RemoveGripJoint(ref secondaryJoint);
             if (physicalOwner != null) { IgnoreHand(physicalOwner, false); physicalOwner.SetLoaded(false); }

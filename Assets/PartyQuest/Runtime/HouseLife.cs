@@ -17,6 +17,7 @@ namespace PartyQuest
             public WorldControl control;
             public Vector3 center;
             public HouseActor owner;
+            public bool frankOnly;
         }
 
         public HouseNavigation Navigation { get; private set; }
@@ -24,6 +25,8 @@ namespace PartyQuest
         private readonly List<Stop> stops = new List<Stop>();
         private readonly List<Vector3> roam = new List<Vector3>();
         private readonly List<Grabbable> food = new List<Grabbable>();
+        private readonly List<HouseActor> stairQueue = new List<HouseActor>();
+        private HouseActor stairOwner;
         private Transform environment;
         public bool Ready { get; private set; }
         public bool Paused { get; private set; }
@@ -57,10 +60,11 @@ namespace PartyQuest
             foreach (var r in renderers)
             {
                 string n = r.name;
-                if (n == "SofaSmall" || n == "SofaBig" || n == "SofaBigLeather" ||
-                    n == "DiningFrankChair" || n == "ChairLeather_LOD0" ||
+                if (n == "DiningFrankChair") AddFrankChair(r.bounds);
+                else if (n == "SofaSmall" || n == "SofaBig" || n == "SofaBigLeather" ||
+                    n == "ChairLeather_LOD0" ||
                     n.StartsWith("LawnChair", System.StringComparison.Ordinal))
-                    AddStop(r.bounds, LifeActivity.Seat, null, null);
+                    AddFurnitureSeats(r);
                 else if (n == "Fridge_Prefab") AddStop(r.bounds, LifeActivity.Kitchen,
                     FindDoor("SM_Door_Top"), null);
                 else if (n == "Fireplace") AddStop(r.bounds, LifeActivity.Fireplace, null, null);
@@ -75,6 +79,55 @@ namespace PartyQuest
                 if (item.name.StartsWith("FridgeFood_", System.StringComparison.Ordinal)) food.Add(item);
             Ready = true;
             Debug.Log("PartyQuest life ready. Rooms " + roam.Count + ", stops " + stops.Count + ", food " + food.Count);
+        }
+
+        private void AddFrankChair(Bounds bounds)
+        {
+            // The source chair faces the dining table along -X. Its back is on +X.
+            Vector3 seat = new Vector3(bounds.center.x - 0.025f, bounds.min.y, bounds.center.z);
+            Vector3 entry = seat + Vector3.left * 0.85f;
+            if (!Navigation.Sample(entry, 0.85f, out var approach)) return;
+            seat.y = approach.y;
+            stops.Add(new Stop { kind = LifeActivity.Seat, approach = approach, seat = seat,
+                facing = Vector3.right, center = bounds.center, frankOnly = true });
+        }
+
+        private void AddFurnitureSeats(MeshRenderer renderer)
+        {
+            var filter = renderer.GetComponent<MeshFilter>();
+            if (filter == null || filter.sharedMesh == null || !filter.sharedMesh.isReadable)
+            { AddStop(renderer.bounds, LifeActivity.Seat, null, null); return; }
+            Bounds b = renderer.bounds;
+            var vertices = filter.sharedMesh.vertices;
+            Vector3 upper = Vector3.zero; int count = 0;
+            float top = b.min.y + b.size.y * 0.78f;
+            int stride = Mathf.Max(1, vertices.Length / 2500);
+            for (int i = 0; i < vertices.Length; i += stride)
+            {
+                Vector3 p = renderer.transform.TransformPoint(vertices[i]);
+                if (p.y < top) continue;
+                upper += p; count++;
+            }
+            Vector3 back = count > 0 ? Vector3.ProjectOnPlane(upper / count - b.center, Vector3.up) : Vector3.zero;
+            if (back.sqrMagnitude < 0.0025f)
+                back = Vector3.ProjectOnPlane(b.center - new Vector3(0, b.center.y, -2), Vector3.up);
+            if (back.sqrMagnitude < 0.001f) back = Vector3.forward;
+            back.Normalize();
+            Vector3 side = Vector3.Cross(Vector3.up, back);
+            float depth = Mathf.Abs(back.x) * b.extents.x + Mathf.Abs(back.z) * b.extents.z;
+            float width = Mathf.Abs(side.x) * b.extents.x + Mathf.Abs(side.z) * b.extents.z;
+            int seats = Mathf.Clamp(Mathf.FloorToInt(width * 2f / 0.78f), 1, 3);
+            for (int i = 0; i < seats; i++)
+            {
+                float lateral = (i - (seats - 1) * 0.5f) * Mathf.Min(0.88f, width * 1.5f / seats);
+                Vector3 seat = b.center + side * lateral - back * Mathf.Min(depth * 0.10f, 0.10f);
+                seat.y = b.min.y;
+                Vector3 entry = seat - back * (depth + 0.48f);
+                if (!Navigation.Sample(entry, 0.7f, out var approach)) continue;
+                seat.y = approach.y;
+                stops.Add(new Stop { kind = LifeActivity.Seat, approach = approach, seat = seat,
+                    facing = back, center = seat + Vector3.up * 0.5f });
+            }
         }
 
         private DoorHinge FindDoor(string name)
@@ -112,10 +165,11 @@ namespace PartyQuest
         }
 
         public void Register(HouseActor actor) { if (!Actors.Contains(actor)) Actors.Add(actor); }
-        public void Unregister(HouseActor actor) { Actors.Remove(actor); Release(actor); }
+        public void Unregister(HouseActor actor) { Actors.Remove(actor); Release(actor); ReleaseStairPass(actor); }
         public void SetPaused(bool value)
         {
             Paused = value;
+            if (value) { stairOwner = null; stairQueue.Clear(); }
             foreach (var actor in Actors) if (actor != null) actor.ApplyGlobalPause(value);
         }
 
@@ -127,7 +181,25 @@ namespace PartyQuest
                 if (actor == null || actor.IsSpawned) continue;
                 int index = actor.RosterIndex;
                 actor.RestorePose(SpawnPoint(index), Quaternion.Euler(0, (index * 137.5f) % 360f, 0), false, false);
+                if (actor.IsFrank) actor.SeatAtAssignedChair();
             }
+        }
+
+        // A narrow staircase admits one walking agent at a time. Requests are FIFO.
+        public bool RequestStairPass(HouseActor actor)
+        {
+            if (stairOwner == actor) return true;
+            if (stairOwner == null && stairQueue.Count == 0) { stairOwner = actor; return true; }
+            if (!stairQueue.Contains(actor)) stairQueue.Add(actor);
+            while (stairQueue.Count > 0 && stairQueue[0] == null) stairQueue.RemoveAt(0);
+            if (stairOwner != null || stairQueue.Count == 0 || stairQueue[0] != actor) return false;
+            stairQueue.RemoveAt(0); stairOwner = actor; return true;
+        }
+
+        public void ReleaseStairPass(HouseActor actor)
+        {
+            if (stairOwner == actor) stairOwner = null;
+            stairQueue.Remove(actor);
         }
 
         public Vector3 SpawnPoint(int index)
@@ -150,6 +222,20 @@ namespace PartyQuest
         public bool Pick(HouseActor actor, out Stop stop, out Vector3 destination)
         {
             stop = null; destination = actor.transform.position;
+            if (Random.value < 0.58f)
+            {
+                LifeActivity preferred = PreferredActivity(actor);
+                Stop best = null; float score = float.PositiveInfinity;
+                foreach (var candidate in stops)
+                {
+                    if (candidate.kind != preferred || candidate.owner != null || (candidate.frankOnly && !actor.IsFrank)
+                        || (preferred == LifeActivity.Kitchen && food.Count == 0)) continue;
+                    float d = (candidate.approach - actor.transform.position).sqrMagnitude + Random.Range(0f, 8f);
+                    if (d >= score || !actor.CanReach(candidate.approach)) continue;
+                    best = candidate; score = d;
+                }
+                if (best != null) { best.owner = actor; stop = best; destination = best.approach; return true; }
+            }
             // Most activities are ordinary walks. Stops are reserved until the actor leaves.
             int start = Random.Range(0, stops.Count + 3);
             if (start < stops.Count)
@@ -157,7 +243,8 @@ namespace PartyQuest
                 for (int i = 0; i < stops.Count; i++)
                 {
                     var candidate = stops[(start + i) % stops.Count];
-                    if (candidate.owner != null || (candidate.kind == LifeActivity.Kitchen && food.Count == 0)) continue;
+                    if (candidate.owner != null || (candidate.frankOnly && !actor.IsFrank)
+                        || (candidate.kind == LifeActivity.Kitchen && food.Count == 0)) continue;
                     if (!actor.CanReach(candidate.approach)) continue;
                     candidate.owner = actor; stop = candidate; destination = candidate.approach; return true;
                 }
@@ -173,10 +260,29 @@ namespace PartyQuest
             return false;
         }
 
+        private static LifeActivity PreferredActivity(HouseActor actor)
+        {
+            if (actor.IsFrank) return LifeActivity.Seat;
+            // A staggered, repeating evening schedule keeps the house active.
+            float hour = (22f + Time.time / 60f + (actor.RosterIndex % 4) * 0.4f) % 24f;
+            if (hour >= 23f || hour < 2f) return LifeActivity.Seat;
+            switch (actor.CharacterName.ToLowerInvariant())
+            {
+                case "amy": case "lety": case "vickie": return LifeActivity.HotTub;
+                case "ashley": case "brittney": case "leah": case "rachael": return LifeActivity.Kitchen;
+                case "dan": case "derek": case "patrick": return LifeActivity.Fireplace;
+                default: return actor.RosterIndex % 2 == 0 ? LifeActivity.Seat : LifeActivity.Control;
+            }
+        }
+
         public Stop Reserve(HouseActor actor, LifeActivity kind)
         {
+            if (kind == LifeActivity.Seat && actor.IsFrank)
+                foreach (var chair in stops)
+                    if (chair.frankOnly && chair.owner == null && actor.CanReach(chair.approach))
+                    { chair.owner = actor; return chair; }
             foreach (var stop in stops)
-                if (stop.kind == kind && stop.owner == null && actor.CanReach(stop.approach))
+                if (stop.kind == kind && !stop.frankOnly && stop.owner == null && actor.CanReach(stop.approach))
                 { stop.owner = actor; return stop; }
             return null;
         }
@@ -187,7 +293,8 @@ namespace PartyQuest
             foreach (var candidate in stops)
             {
                 float d = (candidate.approach - point).sqrMagnitude;
-                if (candidate.kind != kind || candidate.owner != null || d >= distance || !actor.CanReach(candidate.approach)) continue;
+                if (candidate.kind != kind || (candidate.frankOnly && !actor.IsFrank) || candidate.owner != null
+                    || d >= distance || !actor.CanReach(candidate.approach)) continue;
                 best = candidate; distance = d;
             }
             if (best != null) best.owner = actor;
@@ -205,6 +312,46 @@ namespace PartyQuest
                 if (item != null && !item.IsHeld && (item.transform.position - center).sqrMagnitude < 4f
                     && item.TakeForNpc(actor.Rig.NpcGrip)) return item;
             return null;
+        }
+
+        public HouseActor FindSupport(Grabbable item, out Vector3 point)
+        {
+            point = Vector3.zero;
+            HouseActor best = null; float distance = 0.70f * 0.70f;
+            foreach (var actor in Actors)
+            {
+                if (actor == null || !actor.CanAssist) continue;
+                Vector3 shoulder = actor.transform.position + Vector3.up * 1.4f + actor.transform.right * 0.18f;
+                Vector3 p = item.ClosestPoint(shoulder);
+                float d = (p - shoulder).sqrMagnitude;
+                if (d < distance) { distance = d; best = actor; point = p; }
+            }
+            return best;
+        }
+
+        public Grabbable TakeCarriedNear(PhysicalHandDriver hand, Vector3 point)
+        {
+            HouseActor best = null; float distance = 0.24f * 0.24f;
+            foreach (var actor in Actors)
+            {
+                if (actor == null) continue;
+                float d = actor.CarriedDistanceSquared(point);
+                if (d < distance) { distance = d; best = actor; }
+            }
+            return best != null ? best.TakeCarried(hand) : null;
+        }
+
+        public bool OfferToNearbyActor(Grabbable item, PhysicalHandDriver hand)
+        {
+            if (item == null) return false;
+            HouseActor best = null; float distance = 0.45f * 0.45f;
+            foreach (var actor in Actors)
+            {
+                if (actor == null || !actor.CanReceiveItem(item.transform.position, 0.45f)) continue;
+                float d = (actor.Rig.NpcGrip.position - item.transform.position).sqrMagnitude;
+                if (d < distance) { distance = d; best = actor; }
+            }
+            return best != null && best.ReceiveItem(item, hand);
         }
 
         public bool Pair(HouseActor actor)

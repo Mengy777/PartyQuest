@@ -78,11 +78,20 @@ namespace PartyQuest
         private Renderer[] renderers;
         private Vector3 last;
         private float next;
+        private int reflectionZone = -1;
+        private void UpdateReflections(Vector3 point)
+        {
+            int zone = SceneReflections.Closest(point);
+            if (zone == reflectionZone) return;
+            reflectionZone = zone;
+            foreach (var renderer in renderers) if (renderer != null) SceneReflections.Apply(renderer, point);
+        }
         private void Start()
         {
             renderers = GetComponentsInChildren<Renderer>();
             last = transform.position;
             SceneLighting.Apply(renderers, last);
+            UpdateReflections(last);
         }
         private void LateUpdate()
         {
@@ -90,6 +99,7 @@ namespace PartyQuest
             last = transform.position;
             next = Time.time + 0.25f;
             SceneLighting.Apply(renderers, last);
+            UpdateReflections(last);
         }
     }
 }

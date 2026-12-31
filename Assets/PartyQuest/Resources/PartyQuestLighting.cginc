@@ -43,6 +43,19 @@ float3 PQFireGlow(float3 p, float3 n)
     return float3(1, 0.33, 0.085) * (wa * facingA + wb * facingB * 0.75) * flicker;
 }
 
+// View-dependent fire highlights on polished moving and static surfaces.
+float3 PQFireSpecular(float3 p, float3 n, float3 view, float smoothness)
+{
+    float3 delta = float3(-7.42, 0.75, -3.89) - p;
+    float d2 = dot(delta, delta);
+    if (d2 > 9 || smoothness < 0.35) return 0;
+    float3 light = delta * rsqrt(max(d2, 0.0001));
+    float3 halfDir = normalize(light + view + float3(0.00001, 0, 0));
+    float spec = pow(saturate(dot(n, halfDir)), lerp(8, 100, smoothness));
+    float falloff = (1 - smoothstep(0.2, 3, sqrt(d2))) / (1 + d2 * 2);
+    return float3(1, 0.31, 0.07) * spec * falloff * smoothness * 0.22;
+}
+
 // The water's colored reflection is confined to the edge of the outdoor tub.
 float3 PQWaterGlow(float3 p, float3 n)
 {
