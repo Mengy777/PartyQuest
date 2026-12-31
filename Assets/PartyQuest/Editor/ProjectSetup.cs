@@ -25,6 +25,34 @@ namespace PartyQuest.Editor
         private const string XrPath = "Assets/PartyQuest/Settings/XRGeneralSettingsPerBuildTarget.asset";
         private const string ApkPath = "Builds/PartyQuest.apk";
 
+        // Draw the house and Q mark once, before the existing export workflow.
+        private static void ConfigureIcon()
+        {
+            const string path = "Assets/PartyQuest/Settings/HouseMark.asset";
+            var icon = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+            if (icon == null)
+            {
+                const int size = 512;
+                icon = new Texture2D(size,size,TextureFormat.RGBA32,false);
+                var pixels = new Color32[size*size];
+                for (int i=0;i<pixels.Length;i++)
+                {
+                    float x=(i%size+0.5f)/size-0.5f, y=(i/size+0.5f)/size-0.5f;
+                    float radius=Mathf.Sqrt(x*x+(y+0.042f)*(y+0.042f));
+                    float roof=Mathf.Abs(y+Mathf.Abs(x)*0.71f-0.292f);
+                    bool tail=x>0.058f && x<0.215f && Mathf.Abs(x+y+0.042f)<0.037f;
+                    Color c=Color.Lerp(new Color(0.018f,0.047f,0.11f),new Color(0.065f,0.24f,0.34f),y+0.5f);
+                    if (Mathf.Abs(radius-0.157f)<0.034f || tail) c=new Color(0.96f,1f,0.98f);
+                    if (roof<0.036f && Mathf.Abs(x)<0.285f) c=new Color(0.24f,0.94f,0.76f);
+                    pixels[i]=c;
+                }
+                icon.SetPixels32(pixels);
+                icon.Apply();
+                AssetDatabase.CreateAsset(icon,path);
+            }
+            PlayerSettings.SetIcons(NamedBuildTarget.Unknown,new[] {icon},IconKind.Any);
+        }
+
         [MenuItem("PartyQuest/Configure project")]
         public static void Configure()
         {
@@ -46,7 +74,8 @@ namespace PartyQuest.Editor
             PlayerSettings.companyName = "PartyQuest";
             PlayerSettings.productName = "PartyQuest";
             PlayerSettings.bundleVersion = "PartyQuest";
-            PlayerSettings.Android.bundleVersionCode = 21;
+            PlayerSettings.Android.bundleVersionCode = 29;
+            ConfigureIcon();
             PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "org.partyquest.vr");
             PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;

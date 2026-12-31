@@ -38,7 +38,7 @@ namespace PartyQuest
             {
                 var control = Nearby[i].GetComponentInParent<WorldControl>();
                 if (control == null) continue;
-                float d = (Nearby[i].ClosestPoint(point) - point).sqrMagnitude;
+                float d = ((Nearby[i] is MeshCollider m && !m.convex ? Nearby[i].bounds.ClosestPoint(point) : Nearby[i].ClosestPoint(point)) - point).sqrMagnitude;
                 if (d < distance) { distance = d; best = control; }
             }
             if (best == null) return false;

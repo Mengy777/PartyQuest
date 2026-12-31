@@ -42,7 +42,7 @@ namespace PartyQuest.Editor
                 if (!menu.IsOpen) throw new Exception("Map menu could not be created.");
                 Physics.SyncTransforms();
                 menu.SelectAt(camera.transform.position + Vector3.up * 0.015f, Vector3.forward);
-                if (GameObject.Find("Normal") == null) throw new Exception("Normal mode missing");
+                if (GameObject.Find("Normal") == null && GameObject.Find("Обычный") == null) throw new Exception("Normal mode missing");
                 Capture(camera, Path.Combine(directory, "menu.jpg"));
                 menu.Close();
 

@@ -51,6 +51,7 @@ namespace PartyQuest
 
             gameObject.AddComponent<WorldAudio>();
             gameObject.AddComponent<PerformanceMonitor>();
+            gameObject.AddComponent<HouseWeather>();
             if (loaded)
             {
                 var zones = gameObject.AddComponent<WorldLightZones>();
@@ -247,6 +248,7 @@ namespace PartyQuest
                 npcCloseAt = 0f;
                 if (open) { open = false; automatic = true; velocity = 0f; }
             }
+            if (!automatic && Mathf.Abs(velocity) <= 0.01f) return;
             if (automatic)
             {
                 if (sliding)
@@ -374,6 +376,7 @@ namespace PartyQuest
             else
             {
                 held = true;
+                MeasureGrip();
                 physicalOwner = hand;
                 // A held object must not become a step under its owner's capsule.
                 gameObject.layer = SmallPropLayer;
@@ -566,6 +569,15 @@ namespace PartyQuest
         }
 
         public int SnapshotId { get; private set; } = -1;
+        public float GripCurl { get; private set; } = 1f;
+        private void MeasureGrip()
+        {
+            if (!TryGetComponent<BoxCollider>(out var shape)) return;
+            Vector3 d = Vector3.Scale(shape.size, transform.lossyScale);
+            float width = Mathf.Min(Mathf.Max(Mathf.Abs(d.x), Mathf.Abs(d.y)),
+                Mathf.Max(Mathf.Abs(d.z), Mathf.Min(Mathf.Abs(d.x), Mathf.Abs(d.y))));
+            GripCurl = Mathf.Lerp(0.98f, 0.48f, Mathf.InverseLerp(0.025f, 0.145f, width));
+        }
         public void SetSnapshotId(int id) => SnapshotId = id;
 
         public bool AtHome

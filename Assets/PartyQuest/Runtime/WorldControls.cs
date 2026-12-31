@@ -4,6 +4,7 @@ namespace PartyQuest
 {
     public sealed class WorldControl : MonoBehaviour
     {
+        internal string Key => name + "#" + transform.GetSiblingIndex();
         public bool IsLight { get; private set; }
         public bool IsOn { get; private set; } = true;
         public Renderer Surface { get; private set; }

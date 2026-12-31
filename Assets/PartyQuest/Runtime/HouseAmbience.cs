@@ -53,11 +53,16 @@ namespace PartyQuest
         {
             if (Time.unscaledTime < nextVolume) return;
             nextVolume = Time.unscaledTime + 0.5f;
+            var listener = Camera.main;
             for (int i = 0; i < count; i++)
             {
                 var source = sources[i];
-                if (source != null)
-                    source.volume = source.GetComponent<AmbientLevel>().Level * ComfortSettings.AmbienceVolume;
+                if (source == null || listener == null) continue;
+                Vector3 origin = listener.transform.position;
+                Vector3 delta = source.transform.position - origin;
+                bool blocked = delta.sqrMagnitude < source.maxDistance * source.maxDistance &&
+                    Physics.Raycast(origin, delta.normalized, Mathf.Max(0, delta.magnitude - 0.4f), 1, QueryTriggerInteraction.Ignore);
+                source.volume = source.GetComponent<AmbientLevel>().Level * ComfortSettings.AmbienceVolume * (blocked ? 0.32f : 1f);
             }
         }
 

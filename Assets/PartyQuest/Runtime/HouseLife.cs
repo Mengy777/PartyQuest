@@ -17,7 +17,23 @@ namespace PartyQuest
             public WorldControl control;
             public Vector3 center;
             public HouseActor owner;
-            public bool frankOnly;
+            public bool frankOnly, reservedByPlayer;
+            public float eyeHeight = 1.2f;
+        }
+
+        internal Stop PlayerChair(Vector3 feet)
+        {
+            float best = 1.6f * 1.6f;
+            Stop result = null;
+            foreach (var chair in stops)
+            {
+                if (chair.kind != LifeActivity.Seat || chair.frankOnly || chair.owner != null || chair.reservedByPlayer) continue;
+                float distance = (chair.approach - feet).sqrMagnitude;
+                if (distance >= best || Mathf.Abs(feet.y - chair.approach.y) > 0.22f) continue;
+                if (Physics.Linecast(feet + Vector3.up, chair.seat + Vector3.up, 1, QueryTriggerInteraction.Ignore)) continue;
+                result = chair; best = distance;
+            }
+            return result;
         }
 
         public HouseNavigation Navigation { get; private set; }
@@ -28,6 +44,7 @@ namespace PartyQuest
         private readonly List<HouseActor> stairQueue = new List<HouseActor>();
         private HouseActor stairOwner;
         private Transform environment;
+        public bool RosterReady { get; internal set; }
         public bool Ready { get; private set; }
         public bool Paused { get; private set; }
         private Camera view;
@@ -125,8 +142,17 @@ namespace PartyQuest
                 Vector3 entry = seat - back * (depth + 0.48f);
                 if (!Navigation.Sample(entry, 0.7f, out var approach)) continue;
                 seat.y = approach.y;
+                float cushion = 0.46f;
+                float nearest = 0.16f;
+                for (int j = 0; j < vertices.Length; j += stride)
+                {
+                    Vector3 d = renderer.transform.TransformPoint(vertices[j]) - seat;
+                    float r = d.x * d.x + d.z * d.z;
+                    if (r >= nearest || d.y < 0.32f || d.y > 0.59f) continue;
+                    nearest = r; cushion = d.y;
+                }
                 stops.Add(new Stop { kind = LifeActivity.Seat, approach = approach, seat = seat,
-                    facing = back, center = seat + Vector3.up * 0.5f });
+                    eyeHeight = cushion + 0.74f, facing = back, center = seat + Vector3.up * 0.5f });
             }
         }
 
@@ -228,7 +254,7 @@ namespace PartyQuest
                 Stop best = null; float score = float.PositiveInfinity;
                 foreach (var candidate in stops)
                 {
-                    if (candidate.kind != preferred || candidate.owner != null || (candidate.frankOnly && !actor.IsFrank)
+                    if (candidate.kind != preferred || candidate.reservedByPlayer || candidate.owner != null || (candidate.frankOnly && !actor.IsFrank)
                         || (preferred == LifeActivity.Kitchen && food.Count == 0)) continue;
                     float d = (candidate.approach - actor.transform.position).sqrMagnitude + Random.Range(0f, 8f);
                     if (d >= score || !actor.CanReach(candidate.approach)) continue;
@@ -243,7 +269,7 @@ namespace PartyQuest
                 for (int i = 0; i < stops.Count; i++)
                 {
                     var candidate = stops[(start + i) % stops.Count];
-                    if (candidate.owner != null || (candidate.frankOnly && !actor.IsFrank)
+                    if (candidate.reservedByPlayer || candidate.owner != null || (candidate.frankOnly && !actor.IsFrank)
                         || (candidate.kind == LifeActivity.Kitchen && food.Count == 0)) continue;
                     if (!actor.CanReach(candidate.approach)) continue;
                     candidate.owner = actor; stop = candidate; destination = candidate.approach; return true;
@@ -264,7 +290,7 @@ namespace PartyQuest
         {
             if (actor.IsFrank) return LifeActivity.Seat;
             // A staggered, repeating evening schedule keeps the house active.
-            float hour = (22f + Time.time / 60f + (actor.RosterIndex % 4) * 0.4f) % 24f;
+            float hour = ((HouseWeather.Day ? 12f : 22f) + Time.time / 60f + (actor.RosterIndex % 4) * 0.4f) % 24f;
             if (hour >= 23f || hour < 2f) return LifeActivity.Seat;
             switch (actor.CharacterName.ToLowerInvariant())
             {
@@ -282,7 +308,7 @@ namespace PartyQuest
                     if (chair.frankOnly && chair.owner == null && actor.CanReach(chair.approach))
                     { chair.owner = actor; return chair; }
             foreach (var stop in stops)
-                if (stop.kind == kind && !stop.frankOnly && stop.owner == null && actor.CanReach(stop.approach))
+                if (stop.kind == kind && !stop.frankOnly && !stop.reservedByPlayer && stop.owner == null && actor.CanReach(stop.approach))
                 { stop.owner = actor; return stop; }
             return null;
         }
@@ -293,7 +319,7 @@ namespace PartyQuest
             foreach (var candidate in stops)
             {
                 float d = (candidate.approach - point).sqrMagnitude;
-                if (candidate.kind != kind || (candidate.frankOnly && !actor.IsFrank) || candidate.owner != null
+                if (candidate.kind != kind || (candidate.frankOnly && !actor.IsFrank) || candidate.reservedByPlayer || candidate.owner != null
                     || d >= distance || !actor.CanReach(candidate.approach)) continue;
                 best = candidate; distance = d;
             }
@@ -356,6 +382,15 @@ namespace PartyQuest
                 || !Navigation.Sample(mid + direction * 0.65f, 0.6f, out var b)
                 || !actor.CanReach(a) || !best.CanReach(b)) return false;
             actor.BeginChat(best, a); best.BeginChat(actor, b);
+            Vector3 side = Vector3.Cross(Vector3.up, direction);
+            if (Navigation.Sample(mid + side * 1.05f, 0.35f, out var c))
+                foreach (var guest in Actors)
+                {
+                    if (guest == null || guest == actor || guest == best || !guest.CanChat ||
+                        (guest.transform.position - c).sqrMagnitude > 6.25f || !guest.CanReach(c)) continue;
+                    guest.BeginChat(actor, c);
+                    break;
+                }
             return true;
         }
 

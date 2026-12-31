@@ -5,17 +5,17 @@ using UnityEngine.Rendering;
 namespace PartyQuest
 {
     // Labels use a fixed-resolution font atlas and are fitted to their own bounds.
-    public sealed class MapSelectionMenu
+    public sealed partial class MapSelectionMenu
     {
         private const int FontSize = 96;
-        private const string Glyphs = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_yyyabcdefghijklmnopqrstuvwxyz{|}~";
+        private const string Glyphs = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_yyyabcdefghijklmnopqrstuvwxyz{|}~АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюя";
         private readonly List<LabelMesh> labels = new List<LabelMesh>();
         private readonly List<Material> materials = new List<Material>();
         private GameObject root;
-        private Collider primary, back;
+
         private HouseLife life;
         private Transform anchor;
-        private bool choosing;
+
         private Font font;
         private Material textMaterial;
         private Shader shader;
@@ -69,7 +69,7 @@ namespace PartyQuest
                 go.AddComponent<MeshFilter>().sharedMesh = sectors[i];
                 fills[i] = CreateMaterial(idle);
                 go.AddComponent<MeshRenderer>().sharedMaterial = fills[i];
-                Label(choices[i], v[25].normalized * 0.22f - Vector3.forward * 0.005f, 0.19f, 0.034f, Color.white);
+                Label(SessionSettings.T(choices[i], russianChoices[i]), v[25].normalized * 0.22f - Vector3.forward * 0.005f, 0.19f, 0.034f, Color.white);
             }
             RebuildLabels();
         }
@@ -100,7 +100,7 @@ namespace PartyQuest
             if (IsOpen || currentWorld == null) return;
             life = currentWorld.GetComponent<HouseLife>();
             anchor = head;
-            choosing = false;
+            InSession = false; page = 0; status = "";
             Build(head, currentWorld.ActiveVariant, currentWorld.WinterAvailable);
         }
 
@@ -128,22 +128,7 @@ namespace PartyQuest
             root.transform.SetPositionAndRotation(head.position + forward * 1.6f, Quaternion.LookRotation(forward, Vector3.up));
 
             if (resident != null) { Wheel(); return; }
-            var panel = CreateMaterial(new Color(0.035f, 0.055f, 0.085f, 0.97f));
-            panel.renderQueue = 2990;
-            var normal = CreateMaterial(new Color(0.12f, 0.19f, 0.26f, 0.91f));
-            var selected = CreateMaterial(new Color(0.04f, 0.36f, 0.32f, 0.95f));
-            textMaterial = CreateMaterial(Color.white, true);
-            Box("Panel", Vector3.zero, new Vector3(1.38f, 1.08f, 0.035f), panel);
-            Label("P A R T Y Q U E S T", new Vector3(0, 0.39f, -0.03f), 1.1f, 0.046f, new Color(0.52f, 0.95f, 0.86f));
-            Label(choosing ? "Choose a mode" : "PartyQuest", new Vector3(0, 0.225f, -0.03f), 1.15f, 0.115f, Color.white);
-            primary = Button(choosing ? "Normal" : "New game", 0.015f, 1.1f, selected, Color.white);
-            back = null;
-            if (choosing)
-            {
-                Label("Free mode  /  Coming later", new Vector3(0, -0.16f, -0.03f), 1.1f, 0.052f, new Color(0.70f, 0.76f, 0.82f));
-                back = Button("Back", -0.36f, 0.48f, normal, Color.white, 0.11f);
-            }
-            else Label("Point and press the right trigger", new Vector3(0, -0.24f, -0.03f), 1.15f, 0.043f, Color.white);
+            DrawPage();
             RebuildLabels();
             Physics.SyncTransforms();
         }
@@ -199,6 +184,17 @@ namespace PartyQuest
 
         public void Update()
         {
+            if (IsOpen && !IsWheel && page == Games && Time.unscaledTime > deadline) Tap(-1);
+            if (IsOpen && !IsWheel && page == 0 && life != null && showingLoading)
+            {
+                if (life.RosterReady) Go(0);
+                else if (progress != null)
+                {
+                    float width = Mathf.Max(0.004f, 1.1f * Mathf.Clamp01(life.Actors.Count / 17f));
+                    progress.localScale = new Vector3(width,0.02f,0.008f);
+                    progress.localPosition = new Vector3(-0.55f + width*0.5f,0.2f,-0.038f);
+                }
+            }
             if (IsOpen && sectors[0] != null && (resident == null || anchor == null ||
                 (resident.transform.position - anchor.position).sqrMagnitude > 12.25f))
             { Close(); return; }
@@ -227,15 +223,8 @@ namespace PartyQuest
                 return;
             }
             var ray = new Ray(origin, direction);
-            if (primary.Raycast(ray, out _, 5f))
-            {
-                if (choosing) { Close(); return; }
-                choosing = true;
-            }
-            else if (back != null && back.Raycast(ray, out _, 5f)) choosing = false;
-            else return;
-            ClearVisuals();
-            Build(anchor, MapVariant.Base, false);
+            foreach (var b in buttons)
+                if (b.hit.Raycast(ray, out _, 5f)) { b.run(); return; }
         }
 
         public bool PointerEnd(Vector3 origin, Vector3 direction, out Vector3 end)
@@ -249,7 +238,8 @@ namespace PartyQuest
                 distance = planeDistance;
             end = origin + direction * distance;
             var ray = new Ray(origin, direction);
-            if (primary.Raycast(ray, out var hit, 5f) || (back != null && back.Raycast(ray, out hit, 5f))) end = hit.point;
+            foreach (var b in buttons)
+                if (b.hit.Raycast(ray, out var hit, 5f)) { end = hit.point; break; }
             return true;
         }
 
@@ -257,11 +247,12 @@ namespace PartyQuest
         {
             ClearVisuals();
             if (life != null) life.SetPaused(false);
-            life = null; anchor = null; resident = null;
+            InSession = false; life = null; anchor = null; resident = null;
         }
 
         private void ClearVisuals()
         {
+            buttons.Clear();
             for (int i = 0; i < sectors.Length; i++)
             { Release(sectors[i]); sectors[i] = null; fills[i] = null; }
             Font.textureRebuilt -= OnFontRebuilt;

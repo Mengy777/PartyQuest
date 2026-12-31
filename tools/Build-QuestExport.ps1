@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)][string] $UnityPath,
-    [int] $VersionCode = 21,
+    [int] $VersionCode = 29,
     [string] $BaseApk = 'Builds/PartyQuest.apk'
 )
 $ErrorActionPreference = 'Stop'

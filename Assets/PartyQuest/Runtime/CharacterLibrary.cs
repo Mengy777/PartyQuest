@@ -76,6 +76,7 @@ namespace PartyQuest
                 catch (Exception e) { Debug.LogError("PartyQuest: could not place " + names[i] + " " + e); }
                 yield return null;
             }
+            life.RosterReady = true;
             SandboxSnapshot.RestorePending(life, this);
             Debug.Log("PartyQuest: living roster placement finished.");
         }
@@ -133,6 +134,7 @@ namespace PartyQuest
         private Transform leftThigh, rightThigh, leftShin, rightShin, leftFoot, rightFoot, hips;
         private Vector3 hipsRestPosition;
         private float crouch;
+        internal float SeatDrop = 0.39f;
         private float seatBlend, carryBlend, speechBlend;
         public float GreetingNod { get; set; }
         private Vector3 gazePoint;
@@ -564,7 +566,7 @@ namespace PartyQuest
         {
             if (hips != null && !firstPerson)
             {
-                Vector3 drop = -transform.up * (0.39f * seatBlend * transform.lossyScale.y);
+                Vector3 drop = -transform.up * (SeatDrop * seatBlend * transform.lossyScale.y);
                 hips.localPosition = hipsRestPosition + (hips.parent != null
                     ? hips.parent.InverseTransformVector(drop) : Vector3.zero);
                 if (ambient && seatBlend < 0.01f && hips.parent != null)
@@ -579,7 +581,7 @@ namespace PartyQuest
                 // Shorten the leg projection while keeping the avatar's proportions.
                 float bend = Mathf.Lerp(0f, 65f, crouch) * Mathf.Deg2Rad;
                 hips.localPosition = hipsRestPosition + (hips.parent != null
-                    ? hips.parent.InverseTransformVector(-transform.up * (0.78f * (1f - Mathf.Cos(bend)) * transform.lossyScale.y))
+                    ? hips.parent.InverseTransformVector(-transform.up * (seatBlend > 0f ? 0.42f : 0.78f * (1f - Mathf.Cos(bend)) * transform.lossyScale.y))
                     : Vector3.zero);
             }
             ResetBone(abdomen); ResetBone(chest);
@@ -613,7 +615,7 @@ namespace PartyQuest
             Arm(true, leftCollar, leftArm, leftForearm, leftHand, tracked ? leftTarget : null, leftHandBasis, leftForeDorsal, leftUpperDorsal);
             Arm(false, rightCollar, rightArm, rightForearm, rightHand, tracked ? rightTarget : null, rightHandBasis, rightForeDorsal, rightUpperDorsal);
             PoseFingers();
-            if (!firstPerson && seatBlend > 0f)
+            if (seatBlend > 0f)
             {
                 float bend = 78f * seatBlend;
                 if (leftThigh != null) leftThigh.rotation = Quaternion.AngleAxis(-bend, transform.right) * leftThigh.rotation;
@@ -623,10 +625,15 @@ namespace PartyQuest
             }
             if (!firstPerson && ambient && carryBlend < 0.01f)
             {
+                if (speechBlend > 0.01f && rightForearm != null)
+                {
+                    float gesture = (0.5f + 0.5f * Mathf.Sin(Time.time * 3.7f + ambientPhase)) * speechBlend;
+                    rightForearm.rotation = Quaternion.AngleAxis(-28f * gesture, transform.right) * rightForearm.rotation;
+                }
                 if (leftArm != null) leftArm.rotation = Quaternion.AngleAxis(-stride * 0.65f, transform.right) * leftArm.rotation;
                 if (rightArm != null) rightArm.rotation = Quaternion.AngleAxis(stride * 0.65f, transform.right) * rightArm.rotation;
             }
-            if (firstPerson && crouch > 0f)
+            if (firstPerson && seatBlend == 0f && crouch > 0f)
             {
                 float bend = 65f * crouch;
                 if (leftThigh != null) leftThigh.rotation = Quaternion.AngleAxis(-bend, transform.right) * leftThigh.rotation;
@@ -659,6 +666,8 @@ namespace PartyQuest
             ambientMotion = Mathf.Clamp01(motion);
             ambientPhase = clock;
         }
+
+        public void SitPlayer(bool value) { if (firstPerson) seatBlend = value ? 1 : 0; }
 
         public void SetNpcPose(float seated, float walking, float clock, bool look, Vector3 lookAt, float carry, float speaking, float turn = 0f)
         {

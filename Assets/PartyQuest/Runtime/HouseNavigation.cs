@@ -102,7 +102,7 @@ namespace PartyQuest
                 startPosition = start, endPosition = end, width = 0.65f,
                 bidirectional = true, area = 0, agentTypeID = AgentType, costModifier = -1f
             });
-            if (link.valid) links.Add(link);
+            if (NavMesh.IsLinkValid(link)) links.Add(link);
             Debug.Log("PartyQuest navigation: connected " + label + " " + start + " to " + end);
         }
 
@@ -119,7 +119,7 @@ namespace PartyQuest
 
         private void OnDestroy()
         {
-            foreach (var link in links) if (link.valid) link.Remove();
+            foreach (var link in links) if (NavMesh.IsLinkValid(link)) NavMesh.RemoveLink(link);
             links.Clear();
             if (instance.valid) instance.Remove();
             if (data != null) Destroy(data);

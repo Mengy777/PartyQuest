@@ -268,9 +268,17 @@ namespace PartyQuest
                                 AddHotTubEntry(obj, lifetime);
                         }
                         if (category == 1 || category == 3) obj.AddComponent<FloorSurface>();
+                        if (name.StartsWith("F_Grass_", StringComparison.Ordinal) || name.StartsWith("Plant_Bush", StringComparison.Ordinal)
+                            || name.StartsWith("GrassBig", StringComparison.Ordinal) || name.StartsWith("SpurgeGrass", StringComparison.Ordinal))
+                        {
+                            // Shared constants keep the grass in static batches.
+                            foreach (var vegetation in materials)
+                                if (vegetation != null) vegetation.SetFloat("_PQWind", 10f);
+                        }
                         bool lightSwitch = category == 6 && name.StartsWith("SourceSkin_Switch_mesh_", StringComparison.Ordinal)
                             && Mathf.Abs(pivot.x) < 10f && Mathf.Abs(pivot.z) < 7f && pivot.y > 0f;
-                        bool television = category == 6 && (name.Equals("Screen", StringComparison.OrdinalIgnoreCase)
+                        bool television = name == "Computer" || name == "Washer" || name == "MicrowavePanel_Mechanism"
+                            || category == 6 && (name.Equals("Screen", StringComparison.OrdinalIgnoreCase)
                             || name.Equals("TV", StringComparison.OrdinalIgnoreCase)
                             || name.Equals("TV (1)", StringComparison.OrdinalIgnoreCase)
                             || name.Equals("TV_Hanging", StringComparison.OrdinalIgnoreCase)

@@ -6,7 +6,7 @@ using UnityEngine.XR;
 
 namespace PartyQuest
 {
-    public sealed class QuestPlayer : MonoBehaviour
+    public sealed partial class QuestPlayer : MonoBehaviour
     {
         public const float StepHeight = 0.24f;
         private CharacterController motor;
@@ -58,7 +58,7 @@ namespace PartyQuest
             head = new GameObject("Head").transform;
             head.gameObject.tag = "MainCamera";
             head.SetParent(transform, false);
-            head.localPosition = new Vector3(0, 1.65f, 0);
+            head.localPosition = Vector3.up * (seat == null ? 1.65f : seat.eyeHeight);
             var camera = head.gameObject.AddComponent<Camera>();
             camera.nearClipPlane = 0.09f;
             camera.farClipPlane = 70f;
@@ -80,6 +80,7 @@ namespace PartyQuest
 
             headPosition = Action("Head position", "<XRHMD>/centerEyePosition");
             headRotation = Action("Head rotation", "<XRHMD>/centerEyeRotation");
+            phone = Action("Phone", "<XRController>{LeftHand}/secondaryButton", InputActionType.Button);
             move = Action("Move", "<XRController>{LeftHand}/primary2DAxis");
             turn = Action("Turn", "<XRController>{RightHand}/primary2DAxis");
             left = new Hand(this, "LeftHand");
@@ -169,7 +170,7 @@ namespace PartyQuest
                 if (sampleVelocity)
                 {
                     Vector3 delta = center - trackedCenter;
-                    if (haveCenter && delta.sqrMagnitude < 0.25f && delta.sqrMagnitude > 0.0000001f && !mapMenu.IsOpen)
+                    if (seat == null && haveCenter && delta.sqrMagnitude < 0.25f && delta.sqrMagnitude > 0.0000001f && !mapMenu.IsOpen)
                     {
                         var moveDelta = transform.TransformDirection(delta);
                         int count = Mathf.CeilToInt(moveDelta.magnitude / 0.075f);
@@ -178,6 +179,7 @@ namespace PartyQuest
                     trackedCenter = center;
                     haveCenter = true;
                 }
+                if (seat != null) virtualLift = seat.eyeHeight - physicalEyeHeight;
                 head.localPosition = Vector3.up * (physicalEyeHeight + virtualLift);
             }
             var rotation = headRotation.ReadValue<Quaternion>();
@@ -218,7 +220,18 @@ namespace PartyQuest
 
         private void Update()
         {
+            if (SandboxSnapshot.Loading) return;
             mapMenu.Update();
+            TickRoute();
+            if (opened && (phone.WasPressedThisFrame() || Keyboard.current?.tabKey.wasPressedThisFrame == true))
+            {
+                if (mapMenu.InSession || mapMenu.IsWheel) mapMenu.Close();
+                else if (!mapMenu.IsOpen)
+                {
+                    if (desktopHeld != null) { desktopHeld.Release(Vector3.zero); desktopHeld = null; }
+                    mapMenu.ShowPhone(head, residents);
+                }
+            }
             if (transform.position.y < -8f)
             {
                 Vector3 oldPosition = transform.position;
@@ -246,7 +259,7 @@ namespace PartyQuest
                 var stick = move.ReadValue<Vector2>();
                 MovePlayer(stick, head.forward);
                 Vector2 rightStick = turn.ReadValue<Vector2>();
-                AdjustHeight(rightStick.y);
+                if (seat == null) AdjustHeight(rightStick.y);
                 float yaw = rightStick.x;
                 if (Mathf.Abs(yaw) < 0.25f) snapReady = true;
                 if (ComfortSettings.SmoothTurn)
@@ -287,7 +300,7 @@ namespace PartyQuest
                 var keyboard = Keyboard.current;
                 var mouse = Mouse.current;
                 if (keyboard == null || mouse == null) return;
-                head.localPosition = new Vector3(0, 1.65f, 0);
+                head.localPosition = Vector3.up * (seat == null ? 1.65f : seat.eyeHeight);
                 OpenWelcome();
                 if (mouse.rightButton.wasPressedThisFrame)
                 {
@@ -349,8 +362,8 @@ namespace PartyQuest
             if (height > motor.height)
             {
                 Vector3 top = transform.position + Vector3.up * (height - motor.radius);
-                int count = Physics.OverlapSphereNonAlloc(top, motor.radius * 0.95f, heightHits,
-                    ~(1 << 2), QueryTriggerInteraction.Ignore);
+                int count = Physics.OverlapCapsuleNonAlloc(transform.position + Vector3.up * (motor.height - motor.radius), top, motor.radius * 0.95f, heightHits,
+                    BodyMask, QueryTriggerInteraction.Ignore);
                 for (int i = 0; i < count; i++) if (heightHits[i] != motor) return;
             }
             virtualLift = next;
@@ -382,13 +395,14 @@ namespace PartyQuest
         {
             if (avatar != null)
             {
-                avatar.SetMotion(input, left.Tracked ? left.Visual : null, right.Tracked ? right.Visual : null, InXR);
+                avatar.SetMotion(seat == null ? input : Vector2.zero, left.Tracked ? left.Visual : null, right.Tracked ? right.Visual : null, InXR);
             }
+            if (seat != null) return;
             forward = Vector3.ProjectOnPlane(forward, Vector3.up).normalized;
             var rightVector = Vector3.Cross(Vector3.up, forward);
             var horizontal = Vector3.ClampMagnitude(forward * input.y + rightVector * input.x, 1) * ComfortSettings.MoveSpeed;
             if (motor.isGrounded && verticalSpeed < 0) verticalSpeed = -1f;
-            verticalSpeed += -9.81f * Time.deltaTime;
+            verticalSpeed -= 9.81f * Mathf.Min(Time.deltaTime, 0.08f);
             float dt = Mathf.Min(Time.deltaTime, 0.08f);
             verticalSpeed = Mathf.Max(verticalSpeed, -12f);
             var travel = (horizontal + Vector3.up * verticalSpeed) * dt;
@@ -414,12 +428,13 @@ namespace PartyQuest
         {
             if (Application.isMobilePlatform || InXR) return;
             GUI.Box(new Rect(12, 12, 560, 65), "PartyQuest | Desktop preview");
-            GUI.Label(new Rect(24, 38, 540, 25), "WASD move   RMB look   E door   F grab/drop   Tab maps   Esc cursor");
+            GUI.Label(new Rect(24, 38, 540, 25), "WASD move   RMB look   E door   F grab/drop   Tab phone   Esc cursor");
             GUI.Label(new Rect(Screen.width / 2f - 4, Screen.height / 2f - 10, 16, 20), "+");
         }
 
         private void OnDestroy()
         {
+            EndRace();
             Application.onBeforeRender -= BeforeRender;
             mapMenu.Close();
             vignette?.Dispose();
@@ -488,7 +503,7 @@ namespace PartyQuest
                 driver.SetTracked(false);
                 if (menuRay != null) menuRay.enabled = false;
                 if (held != null) { held.ReleaseHand(driver); held = null; }
-                haveContactSample = false;
+                haveContactSample = false; latch = null;
                 triggerDown = gripDown = wasContact = false;
             }
 
@@ -522,9 +537,10 @@ namespace PartyQuest
             {
                 if (!Tracked) return;
                 UpdateMenuRay(menu);
-                if (!menu.IsOpen) MoveDoors();
+                if (!menu.IsOpen && held == null) MoveDoors();
+                else { haveContactSample = false; latch = null; }
                 float blend = 1f - Mathf.Exp(-18f * Time.deltaTime);
-                gripValue = Mathf.Lerp(gripValue, grip.ReadValue<float>(), blend);
+                gripValue = Mathf.Lerp(gripValue, held == null ? grip.ReadValue<float>() : held.GripCurl, blend);
                 triggerValue = Mathf.Lerp(triggerValue, trigger.ReadValue<float>(), blend);
                 thumbValue = Mathf.Lerp(thumbValue, thumb.ReadValue<float>(), blend);
                 driver.SetFingerInput(gripValue, triggerValue, thumbValue);
@@ -542,8 +558,8 @@ namespace PartyQuest
                     triggerDown = pressing; gripDown = grip.ReadValue<float>() > 0.65f;
                     return;
                 }
-                bool gripping = grip.ReadValue<float>() > 0.65f;
-                if (gripping && !gripDown && held == null)
+                bool gripping = grip.ReadValue<float>() > (gripDown ? 0.38f : 0.65f);
+                if (gripping && !gripDown && held == null && latch == null)
                 {
                     Vector3 grabPoint = Visual.position + Visual.forward * 0.07f;
                     var life = UnityEngine.Object.FindFirstObjectByType<HouseLife>();
@@ -575,7 +591,7 @@ namespace PartyQuest
             private void UpdateMenuRay(MapSelectionMenu menu)
             {
                 if (!rightSide) return;
-                bool show = menu.IsOpen && menu.PointerEnd(AimPose.position, AimPose.forward, out _);
+                bool show = menu.IsOpen;
                 if (!show) { if (menuRay != null) menuRay.enabled = false; return; }
                 if (menuRay == null)
                 {
@@ -608,6 +624,8 @@ namespace PartyQuest
                     device.SendHapticImpulse(0, amplitude, duration);
             }
 
+            private DoorHinge latch;
+            private Vector3 contactLocal;
             private void MoveDoors()
             {
                 Vector3 point = Visual.position + Visual.forward * 0.065f;
@@ -615,16 +633,35 @@ namespace PartyQuest
                 if (!haveContactSample) { previousContact = trackedPoint; haveContactSample = true; return; }
                 Vector3 delta = Vector3.ClampMagnitude(trackedPoint - previousContact, 0.08f);
                 previousContact = trackedPoint;
-                if (delta.sqrMagnitude < 0.000001f) return;
-                int count = Physics.OverlapSphereNonAlloc(point, 0.11f, DoorHits, ~4, QueryTriggerInteraction.Ignore);
-                DoorHinge last = null;
+                float squeeze = grip.ReadValue<float>();
+                if (latch != null)
+                {
+                    Vector3 handle = latch.transform.TransformPoint(contactLocal);
+                    if (squeeze < 0.38f || (handle - point).sqrMagnitude > 0.09f) latch = null;
+                    else { latch.Push(handle, delta); return; }
+                }
+                int count = Physics.OverlapSphereNonAlloc(point, 0.095f, DoorHits, ~4, QueryTriggerInteraction.Ignore);
+                DoorHinge nearest = null;
+                Vector3 contact = point;
+                float best = float.MaxValue;
                 for (int i = 0; i < count; i++)
                 {
-                    var door = DoorHits[i].GetComponentInParent<DoorHinge>();
-                    if (door == null || door == last) continue;
-                    door.Push(point, delta);
-                    last = door;
+                    var hit = DoorHits[i];
+                    var door = hit.GetComponentInParent<DoorHinge>();
+                    if (door == null) continue;
+                    Vector3 p = hit is MeshCollider mesh && !mesh.convex ? hit.bounds.ClosestPoint(point) : hit.ClosestPoint(point);
+                    float d = (p - point).sqrMagnitude;
+                    if (d >= best) continue;
+                    nearest = door; best = d; contact = p;
                 }
+                if (nearest == null) return;
+                if (!gripDown && squeeze > 0.65f)
+                {
+                    latch = nearest;
+                    contactLocal = latch.transform.InverseTransformPoint(contact);
+                    Pulse(0.18f, 0.03f);
+                }
+                nearest.Push(contact, delta);
             }
 
             public void Dispose()

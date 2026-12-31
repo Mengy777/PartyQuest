@@ -20,6 +20,14 @@ namespace PartyQuest
         public bool ActorsPaused { get; private set; }
         public int SpawnedCount => spawned.Count;
 
+        private static bool Allowed(string name)
+        {
+            string n = name.ToLowerInvariant();
+            foreach (var key in new[] { "book", "plate", "mug", "pillow", "cushion", "apple", "banana", "orange", "ball_", "towel", "pencil", "spoon", "toy", "remote", "paper", "cup_", "box_", "pizza", "sandwich", "potato", "bread" })
+                if (n.Contains(key)) return true;
+            return false;
+        }
+
         public void Prepare(Transform view)
         {
             if (ready) return;
@@ -29,7 +37,7 @@ namespace PartyQuest
             Array.Sort(items, (a, b) => string.Compare(a.name, b.name, StringComparison.OrdinalIgnoreCase));
             foreach (var item in items)
             {
-                if (item == null || item.IsHeld || !seen.Add(item.name)) continue;
+                if (item == null || !Allowed(item.name) || !seen.Add(item.name)) continue;
                 var shape = item.GetComponent<Collider>();
                 if (shape != null && shape.bounds.size.magnitude <= 1.5f) catalog.Add(item);
             }

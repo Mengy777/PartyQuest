@@ -16,6 +16,8 @@ namespace PartyQuest
             public Quaternion rotation;
             public bool seated, paused;
             public int carriedId = -1;
+            public int interactions;
+            public string template;
 
         }
         [Serializable] public sealed class DoorEntry
@@ -24,7 +26,11 @@ namespace PartyQuest
             public float amount;
             public bool open;
         }
-        public int version = 2;
+        public int version = 3;
+        public bool free, day;
+        public int weather;
+        public List<string> disabledControls = new List<string>();
+        internal static bool Loading => pending != null;
         public List<DoorEntry> doors = new List<DoorEntry>();
         public List<Entry> items = new List<Entry>();
         public List<Entry> actors = new List<Entry>();
@@ -43,8 +49,10 @@ namespace PartyQuest
 
         public static string Save(HouseLife life, SandboxController sandbox)
         {
-            if (life == null || !life.Ready || sandbox == null) return "World not ready";
-            var data = new SandboxSnapshot();
+            if (life == null || !life.RosterReady) return "World not ready";
+            var data = new SandboxSnapshot { free = sandbox != null, day = HouseWeather.Day, weather = HouseWeather.Mode };
+            foreach (var control in UnityEngine.Object.FindObjectsByType<WorldControl>(FindObjectsSortMode.None))
+                if (!control.IsOn) data.disabledControls.Add(control.Key);
             foreach (var item in UnityEngine.Object.FindObjectsByType<Grabbable>(FindObjectsSortMode.None))
             {
                 if (item.IsHeld || item.SnapshotId < 0 || item.AtHome) continue;
@@ -54,17 +62,17 @@ namespace PartyQuest
                 data.doors.Add(new DoorEntry { key = door.SnapshotKey, amount = door.SnapshotAmount, open = door.IsOpen });
             foreach (var actor in life.Actors)
             {
-                if (actor == null) continue;
+                if (actor == null || (actor.IsSpawned && sandbox == null)) continue;
                 var e = new Entry { id = actor.IsSpawned ? sandbox.SpawnIndex(actor.gameObject) : actor.RosterIndex,
-                    position = actor.SavePosition, rotation = actor.transform.rotation, seated = actor.Seated, paused = actor.IsPaused, carriedId = actor.CarriedSnapshotId };
+                    interactions = actor.Interactions, position = actor.SavePosition, rotation = actor.transform.rotation, seated = actor.Seated, paused = actor.IsPaused, carriedId = actor.CarriedSnapshotId };
                 if (actor.IsSpawned) data.spawnedActors.Add(e); else data.actors.Add(e);
             }
-            foreach (var obj in sandbox.Spawned)
+            if (sandbox != null) foreach (var obj in sandbox.Spawned)
             {
                 if (obj == null || obj.GetComponent<HouseActor>() != null) continue;
                 var item = obj.GetComponent<Grabbable>();
                 if (item == null || item.IsHeld) continue;
-                data.spawnedItems.Add(new Entry { id = sandbox.SpawnIndex(obj), position = obj.transform.position, rotation = obj.transform.rotation });
+                data.spawnedItems.Add(new Entry { id = sandbox.SpawnIndex(obj), template = sandbox.NameAt(false,sandbox.SpawnIndex(obj)), position = obj.transform.position, rotation = obj.transform.rotation });
             }
             try
             {
@@ -72,10 +80,9 @@ namespace PartyQuest
                 File.WriteAllText(tmp, JsonUtility.ToJson(data));
                 if (File.Exists(PathName))
                 {
-                    File.Copy(PathName, PathName + ".bak", true);
-                    File.Delete(PathName);
+                    File.Replace(tmp, PathName, PathName + ".bak");
                 }
-                File.Move(tmp, PathName);
+                else File.Move(tmp, PathName);
                 return "Sandbox saved";
             }
             catch (Exception e) { Debug.LogWarning("PartyQuest save: " + e.Message); return "Save failed"; }
@@ -87,17 +94,18 @@ namespace PartyQuest
             {
                 if (!Exists || new FileInfo(PathName).Length > 1000000) return false;
                 var data = JsonUtility.FromJson<SandboxSnapshot>(File.ReadAllText(PathName));
-                if (data == null || (data.version != 1 && data.version != 2) || data.items == null || data.actors == null
+                if (data == null || (data.version != 1 && data.version != 2 && data.version != 3) || data.items == null || data.actors == null
                     || data.spawnedItems == null || data.spawnedActors == null) return false;
                 pending = data;
                 SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex, LoadSceneMode.Single);
                 return true;
             }
-            catch (Exception e) { Debug.LogWarning("PartyQuest load: " + e.Message); return false; }
+            catch (Exception e) { pending = null; Debug.LogWarning("PartyQuest load: " + e.Message); return false; }
         }
 
         private static void RestoreActorState(HouseActor actor, Entry e, Dictionary<int, Grabbable> items)
         {
+            actor.Interactions = Mathf.Clamp(e.interactions, 0, 100000);
             actor.RestorePose(e.position, e.rotation, e.seated, e.paused);
             if (e.carriedId >= 0 && items.TryGetValue(e.carriedId, out var item)) actor.RestoreCarried(item);
         }
@@ -125,12 +133,23 @@ namespace PartyQuest
                     foreach (var actor in life.Actors)
                         if (actor != null && !actor.IsSpawned && actor.RosterIndex == e.id)
                         { RestoreActorState(actor, e, items); break; }
-            var sandbox = UnityEngine.Object.FindFirstObjectByType<SandboxController>();
+            HouseWeather.Mode = Mathf.Clamp(data.weather,0,2);
+            HouseWeather.Day = data.day;
+            if (data.disabledControls != null)
+                foreach (var control in UnityEngine.Object.FindObjectsByType<WorldControl>(FindObjectsSortMode.None))
+                    if (control.Screen == null && control.IsOn == data.disabledControls.Contains(control.Key)) control.Toggle();
             var player = UnityEngine.Object.FindFirstObjectByType<QuestPlayer>();
-            if (sandbox == null || player == null) return;
-            sandbox.Prepare(player.transform.Find("Head"));
+            if (player == null) return;
+            player.BeginSession(data.free || data.version < 3);
+            var sandbox = player.Tools;
+            Physics.SyncTransforms();
+            if (sandbox == null) return;
             foreach (var e in data.spawnedItems)
-                if (Valid(e)) sandbox.SpawnAt(false, e.id, e.position, e.rotation);
+            {
+                if (!Valid(e) || string.IsNullOrEmpty(e.template)) continue;
+                for (int i=0; i<sandbox.Count(false); i++)
+                    if (sandbox.NameAt(false,i) == e.template) { sandbox.SpawnAt(false,i,e.position,e.rotation); break; }
+            }
             foreach (var e in data.spawnedActors)
             {
                 if (!Valid(e)) continue;

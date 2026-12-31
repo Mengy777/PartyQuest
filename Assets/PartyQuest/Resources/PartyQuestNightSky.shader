@@ -13,6 +13,7 @@ Shader "PartyQuest/NightSky"
             #pragma fragment frag
             #pragma multi_compile_instancing
             #include "UnityCG.cginc"
+            float4 _PQSky;
             struct appdata { float4 vertex : POSITION; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct v2f { float4 pos : SV_POSITION; float3 dir : TEXCOORD0; UNITY_VERTEX_OUTPUT_STEREO };
             v2f vert(appdata v)
@@ -49,7 +50,10 @@ Shader "PartyQuest/NightSky"
                 float moonDistance = length(d - moonDir);
                 sky += pow(saturate(dot(d, moonDir)), 350) * float3(0.008, 0.012, 0.02);
                 sky += (1 - smoothstep(0.024, 0.026, moonDistance)) * float3(0.75, 0.82, 0.95);
-                return float4(sky, 1);
+                float3 day = lerp(float3(0.65,0.8,0.95),float3(0.09,0.32,0.68),saturate(d.y));
+                sky = lerp(sky, day, _PQSky.x);
+                sky = lerp(sky, lerp(float3(0.014,0.018,0.029),float3(0.24,0.31,0.4),_PQSky.x), _PQSky.y*0.88);
+                return float4(sky + _PQSky.z, 1);
             }
             ENDCG
         }

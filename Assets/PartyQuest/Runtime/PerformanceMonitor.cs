@@ -15,6 +15,33 @@ namespace PartyQuest
         private int frames, sampleIndex, sampleCount, fixedSteps;
         private PhysicalHandDriver[] hands;
         private float nextHandScan;
+        private HouseLife residents;
+        private readonly Vector4[] feet = new Vector4[4];
+        private readonly float[] distances = new float[4];
+        private static readonly int Shadows = Shader.PropertyToID("_PQFeet");
+
+        private void LateUpdate()
+        {
+            if (residents == null) { residents = GetComponent<HouseLife>(); return; }
+            if (residents.View == null || SessionSettings.Lite) return;
+            var eye = residents.View.transform.position;
+            for (int i=0;i<4;i++) { distances[i]=49; feet[i]=Vector4.zero; }
+            foreach (var actor in residents.Actors)
+            {
+                if (actor == null) continue;
+                var p=actor.transform.position;
+                float d=(p-eye).sqrMagnitude;
+                if (d>=distances[3]) continue;
+                int j=3;
+                while (j>0 && d<distances[j-1])
+                {
+                    distances[j]=distances[j-1]; feet[j]=feet[j-1]; j--;
+                }
+                distances[j]=d;
+                feet[j]=new Vector4(p.x,p.y,p.z,Mathf.Clamp01((49-d)*0.04f));
+            }
+            Shader.SetGlobalVectorArray(Shadows,feet);
+        }
 
         private void Awake()
         {

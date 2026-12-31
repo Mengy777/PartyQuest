@@ -22,6 +22,12 @@ namespace PartyQuest.Editor
             if (SessionState.GetBool(Flag, false)) EditorApplication.update += Tick;
         }
 
+        public static void RunSoak()
+        {
+            SessionState.SetBool(Flag + ".Soak",true);
+            Run();
+        }
+
         public static void Run()
         {
             EditorSceneManager.OpenScene("Assets/PartyQuest/Scenes/House.unity");
@@ -35,6 +41,7 @@ namespace PartyQuest.Editor
         {
             Debug.Log((ok ? "PARTYQUEST LIFE CHECK PASSED " : "PARTYQUEST LIFE CHECK FAILED ") + message);
             SessionState.SetBool(Flag, false);
+            SessionState.SetBool(Flag + ".Soak",false);
             EditorApplication.update -= Tick;
             EditorApplication.Exit(ok ? 0 : 1);
         }
@@ -86,12 +93,26 @@ namespace PartyQuest.Editor
 
         private static void Tick()
         {
-            if (EditorApplication.timeSinceStartup - SessionState.GetFloat(Flag + ".Start", 0) > 600)
+            if (EditorApplication.timeSinceStartup - SessionState.GetFloat(Flag + ".Start", 0) > (SessionState.GetBool(Flag + ".Soak",false) ? 2700 : 600))
             { Finish(false, "timeout"); return; }
             if (!EditorApplication.isPlaying) return;
             var life = Object.FindFirstObjectByType<HouseLife>();
             if (life == null || !life.Ready) return;
             if (!life.Navigation.Available) { Finish(false, "navigation unavailable"); return; }
+            if (stage == 4)
+            {
+                if (life.Actors.Count != 17) { Finish(false,"roster changed"); return; }
+                foreach (var npc in life.Actors)
+                {
+                    if (npc == null || !(npc.transform.position.sqrMagnitude < 2500f) || npc.transform.position.y < -2f)
+                    { Finish(false,"invalid NPC pose"); return; }
+                }
+                int cycle = (int)((Time.time-stairStart)/60);
+                HouseWeather.Mode = cycle%3;
+                HouseWeather.Day = cycle%2==0;
+                if (cycle>=30) Finish(true,"30 minute house soak");
+                return;
+            }
             if (life.Actors.Count < 17) return;
             if (started < 0)
             {
@@ -135,7 +156,22 @@ namespace PartyQuest.Editor
                 if (Mathf.Abs(shift.y) > 0.3f || shift.magnitude > 0.8f || Vector3.Dot(stairActor.transform.up, Vector3.up) < 0.99f)
                 { Finish(false, "unstable push " + shift); return; }
                 if (Object.FindFirstObjectByType<SandboxController>() != null) { Finish(false, "sandbox active"); return; }
-                Finish(true, "normal mode, stairs, roster, seat, upright push, two-hand items and transfer");
+                var player = Object.FindFirstObjectByType<QuestPlayer>();
+                var sandbox = player.gameObject.AddComponent<SandboxController>();
+                sandbox.Prepare(player.transform.Find("Head"));
+                if (sandbox.Count(false)==0) { Finish(false,"empty item catalog"); return; }
+                int id=0;
+                string result=sandbox.SpawnAt(false,id,lower+Vector3.up*0.4f,Quaternion.identity);
+                if (!result.StartsWith("Spawned") || sandbox.SpawnedCount!=1) { Finish(false,"spawn: "+result); return; }
+                sandbox.ClearSpawned();
+                if (sandbox.SpawnedCount!=0) { Finish(false,"catalog cleanup"); return; }
+                foreach (var key in new[]{"PartyQuestRain","PartyQuestSurface","PartyQuestNightSky","PartyQuestMenu"})
+                {
+                    var shader = Resources.Load<Shader>(key);
+                    if (shader==null || ShaderUtil.ShaderHasError(shader)) { Finish(false,key); return; }
+                }
+                if (SessionState.GetBool(Flag + ".Soak",false)) { stage=4; stairStart=Time.time; return; }
+                Finish(true, "normal mode, stairs, roster, seat, upright push, transfer, catalog and shaders");
                 return;
             }
             if (Time.time - started < 18f) return;

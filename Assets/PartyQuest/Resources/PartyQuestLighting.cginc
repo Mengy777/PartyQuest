@@ -1,12 +1,14 @@
 #ifndef PARTYQUEST_LIGHTING_INCLUDED
 #define PARTYQUEST_LIGHTING_INCLUDED
 
-// A constant night environment avoids seams between baked exterior renderers.
+float4 _PQSky;
+float _PQLite;
 float3 PQNightLight(float3 normal)
 {
     float moon = dot(normal, normalize(float3(-0.5, 0.38, 0.77)));
     float direction = 0.88 + 0.10 * normal.y + 0.06 * moon;
-    return float3(0.19, 0.23, 0.33) * direction;
+    float3 sky = lerp(float3(0.19,0.23,0.33), float3(1.15,1.08,0.97), _PQSky.x);
+    return sky * direction * (1 - _PQSky.y * 0.27) + _PQSky.z;
 }
 
 // Blend moving surfaces at the house boundary in world space.

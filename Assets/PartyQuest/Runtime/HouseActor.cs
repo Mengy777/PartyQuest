@@ -256,7 +256,9 @@ namespace PartyQuest
             }
             Vector3 velocity = agent != null && agent.enabled && agent.isOnNavMesh ? agent.velocity : Vector3.zero;
             walk = Mathf.MoveTowards(walk, Mathf.Clamp01(velocity.magnitude), dt * 2.5f);
-            gaitPhase += dt * Mathf.Lerp(3.2f, 7.2f, walk) * walk;
+            // Phase follows ground travel. A stopped agent must not slide in place.
+            float groundSpeed = Vector3.ProjectOnPlane(velocity,Vector3.up).magnitude;
+            gaitPhase = Mathf.Repeat(gaitPhase + dt * groundSpeed * Mathf.PI / (0.52f + 0.02f * (RosterIndex % 4)), Mathf.PI * 2);
             int footfall = Mathf.FloorToInt(gaitPhase / Mathf.PI);
             if (footfall != lastFootfall && walk > 0.35f)
                 WorldAudio.ActorStep(transform.position, ref footSurface, ref nextFootProbe);
@@ -268,6 +270,7 @@ namespace PartyQuest
             sit = Mathf.MoveTowards(sit, Seated && state != State.Standing ? 1f : 0f, dt * 2f);
             carry = Mathf.MoveTowards(carry, carried != null ? 1f : 0f, dt * 3f);
             UpdateGaze(dt);
+            Rig.SeatDrop = stop != null && stop.kind == LifeActivity.Seat ? 1.59f - stop.eyeHeight : 0.39f;
             Rig.SetNpcPose(sit, walk, gaitPhase, hasLook, smoothLook, carry, Replying || state == State.Chat ? 1f : 0f, turnMotion);
             float nodTime = 3.4f - (replyUntil - Time.time);
             Rig.GreetingNod = Replying && greeting && nodTime < 0.7f
@@ -457,7 +460,7 @@ namespace PartyQuest
         {
             if ((state == State.Sitting || state == State.Standing) && stop != null)
             {
-                transform.position = Vector3.Lerp(stop.approach, stop.seat, sit);
+                transform.position = Vector3.Lerp(stop.approach, stop.seat, Mathf.SmoothStep(0,1,sit));
                 if (state == State.Sitting && sit >= 0.99f) state = State.Seated;
                 if (state == State.Standing)
                 {
@@ -560,7 +563,7 @@ namespace PartyQuest
         private string response;
         private float replyUntil;
         private Transform listener;
-        private int conversationTurn;
+
         private bool greeting;
         private static readonly string[] SmallTalk = {
             "The garden is quiet tonight.", "Have you seen the paintings upstairs?",
@@ -570,26 +573,37 @@ namespace PartyQuest
         private bool Replying => listener != null && Time.time < replyUntil &&
             (listener.position - transform.position).sqrMagnitude < 12.25f;
 
+        public int Interactions { get; internal set; }
+        private static readonly string[] SmallTalkRu = {
+            "В саду так тихо.", "Видел картины наверху?", "Мне нравится вид с террасы.",
+            "На кухне сейчас тесно.", "Уютный диван.", "Здорово, что все собрались."
+        };
+        private static readonly string[] LinesRu = {
+            "Как дела?", "Хорошо, а ты?", "Красиво здесь.", "Заглядывал на кухню?", "Пожалуй, присяду.", "Отлично."
+        };
+
         public void Respond(int choice, Transform player)
         {
             if (player == null || localPause || globalPause) return;
             listener = player;
             replyUntil = Time.time + 3.4f;
             greeting = choice == 1;
-            if (choice == 1) response = "Hey! Good to see you.";
+            Interactions++;
+            if (choice == 1) response = Interactions > 1 ? SessionSettings.T("Welcome back!", "Снова привет!") :
+                SessionSettings.T("Hey! Good to see you.", "Привет! Как дела?");
             else if (choice == 3)
             {
                 switch (activity)
                 {
-                    case LifeActivity.Seat: response = "Taking a little break."; break;
-                    case LifeActivity.Kitchen: response = "Looking for a snack."; break;
-                    case LifeActivity.Fireplace: response = "Warming up by the fire."; break;
-                    case LifeActivity.HotTub: response = "Getting some fresh air."; break;
-                    case LifeActivity.Conversation: response = "Just catching up."; break;
-                    default: response = "Just looking around."; break;
+                    case LifeActivity.Seat: response = SessionSettings.T("Taking a little break.", "Немного отдыхаю."); break;
+                    case LifeActivity.Kitchen: response = SessionSettings.T("Looking for a snack.", "Ищу перекус."); break;
+                    case LifeActivity.Fireplace: response = SessionSettings.T("Warming up by the fire.", "Греюсь у огня."); break;
+                    case LifeActivity.HotTub: response = SessionSettings.T("Getting some fresh air.", "Дышу свежим воздухом."); break;
+                    case LifeActivity.Conversation: response = SessionSettings.T("Just catching up.", "Болтаем."); break;
+                    default: response = SessionSettings.T("Just looking around.", "Осматриваюсь."); break;
                 }
             }
-            else response = SmallTalk[Mathf.Abs((RosterIndex + conversationTurn++) % SmallTalk.Length)];
+            else response = (SessionSettings.Ru ? SmallTalkRu : SmallTalk)[Mathf.Abs((RosterIndex + Interactions) % SmallTalk.Length)];
         }
 
         private void UpdateSpeech()
@@ -611,7 +625,7 @@ namespace PartyQuest
                 speech.color = new Color(0.92f, 0.97f, 1f);
             }
             speech.gameObject.SetActive(true);
-            speech.text = Replying ? response : Lines[(turn + Mathf.Abs(CharacterName.GetHashCode() % Lines.Length)) % Lines.Length];
+            speech.text = Replying ? response : (SessionSettings.Ru ? LinesRu : Lines)[(turn + Mathf.Abs(CharacterName.GetHashCode() % Lines.Length)) % Lines.Length];
             speech.transform.position = transform.position + Vector3.up * 1.92f;
             if (life.View != null) speech.transform.rotation = Quaternion.LookRotation(
                 speech.transform.position - life.View.transform.position, Vector3.up);

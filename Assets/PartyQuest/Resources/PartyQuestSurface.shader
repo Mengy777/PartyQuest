@@ -86,7 +86,8 @@ Shader "PartyQuest/Surface"
             float _SurfaceExposure, _InteriorShell, _HasInteriorBacking;
             float _HasReflectionProbe, _TransparentSurface, _HasFloorContact, _CanReflect, _BakedLightLimit;
             float4 _SurfaceTint, _MaskRemapMin, _MaskRemapMax;
-            float _HasLocalLights, _PQScreenOn;
+            float4 _PQFeet[4];
+            float _HasLocalLights, _PQScreenOn, _PQWind;
             float4 _LocalLightPositions[4], _LocalLightColors[4];
 
             float3 filmic(float3 x)
@@ -118,8 +119,11 @@ Shader "PartyQuest/Surface"
                 v2f o;
                 UNITY_SETUP_INSTANCE_ID(v);
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
-                o.position = UnityObjectToClipPos(v.vertex);
                 o.worldPosition = mul(unity_ObjectToWorld, v.vertex).xyz;
+                if (_PQWind > 0)
+                    o.worldPosition.x += (0.018+0.041*_PQSky.y)*saturate(o.worldPosition.y-_PQWind+10)
+                        *sin(dot(o.worldPosition.xz,float2(0.84,0.61))+_Time.y*1.9);
+                o.position = UnityWorldToClipPos(o.worldPosition);
                 o.worldNormal = UnityObjectToWorldNormal(v.normal);
                 o.worldTangent = float4(UnityObjectToWorldDir(v.tangent.xyz), v.tangent.w * unity_WorldTransformParams.w);
                 o.uv = float4(v.uv, v.uv2);
@@ -149,7 +153,7 @@ Shader "PartyQuest/Surface"
                     mapped.xy *= _NormalScale;
                     n = normalize(tangent * mapped.x + bitangent * mapped.y + n * mapped.z);
                 }
-                if (_HasDetailNormal > 0.5)
+                if (_HasDetailNormal > 0.5 && _PQLite < 0.5)
                 {
                     float3 tangent = normalize(i.worldTangent.xyz);
                     float3 bitangent = normalize(cross(n, tangent)) * i.worldTangent.w;
@@ -234,7 +238,7 @@ Shader "PartyQuest/Surface"
                 float3 halfDir = normalize(view + normalize(float3(-0.3, 0.85, -0.4)));
                 float spec = pow(saturate(dot(n, halfDir)), lerp(8.0, 128.0, saturate(smoothness)));
                 float3 diffuse = baseColor.rgb * max(lighting, 0) * lerp(1, ao, 0.5) * pattern;
-                bool useReflection = _HasReflectionProbe > 0.5 && _CanReflect > 0.5;
+                bool useReflection = _HasReflectionProbe > 0.5 && _CanReflect > 0.5 && _PQLite < 0.5;
                 diffuse *= 1 - saturate(metallic) * (useReflection ? 1.0 : 0.35);
                 diffuse += spec * lerp(float3(0.004, 0.004, 0.004), baseColor.rgb * 0.025, saturate(metallic));
                 float3 emission = _EmissionColor.rgb;
@@ -283,6 +287,23 @@ Shader "PartyQuest/Surface"
                 }
                 else if (nightOutside > 0.5)
                     lit = baseColor.rgb * PQNightLight(n) + emission;
+                if (_HasFloorContact > 0.5 && _PQLite < 0.5)
+                {
+                    float contactShade = 0;
+                    [unroll] for (int k=0; k<4; k++)
+                    {
+                        float3 delta = (i.worldPosition - _PQFeet[k].xyz)*float3(2.2,4,2.2);
+                        float fall = saturate(1-dot(delta,delta));
+                        contactShade = max(contactShade,fall*fall*_PQFeet[k].w);
+                    }
+                    lit *= 1-0.34*contactShade*saturate(n.y);
+                }
+                if (_HasLocalLights > 0.5 && _PQLite < 0.5)
+                {
+                    float rim = pow(1-saturate(dot(n,view)),3);
+                    float sheen = _HairSurface > 0.5 ? 0.085 : (_HasDetailNormal > 0.5 ? 0.045 : 0.019);
+                    lit += baseColor.rgb * rim * sheen;
+                }
                 lit += baseColor.rgb * (PQFireGlow(i.worldPosition, n) + PQWaterGlow(i.worldPosition, n));
                 lit += PQFireSpecular(i.worldPosition, n, view, smoothness);
                 lit *= PQRoomExposure(i.worldPosition) * lerp(0.055, 1.0, _PQScreenOn);
@@ -294,7 +315,7 @@ Shader "PartyQuest/Surface"
                     float3 fresnel = f0 + (1 - f0) * pow(1 - facing, 5);
                     float3 reflected = texCUBElod(_ReflectionProbe,
                         float4(reflect(-view, n), (1 - saturate(smoothness)) * 6)).rgb;
-                    reflected *= lerp(1, 0.16, nightOutside);
+                    reflected *= lerp(1, 0.16 + _PQSky.x*0.69, nightOutside);
                     reflected /= max(1, max(reflected.r, max(reflected.g, reflected.b)));
                     float3 weight = fresnel * lerp(0.25, 1, saturate(smoothness));
                     // Keep the diffuse texture visible on opaque dielectrics at
