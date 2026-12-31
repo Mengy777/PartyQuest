@@ -15,9 +15,6 @@ namespace PartyQuest.Editor
         private static int stage;
         private static HouseActor stairActor;
         private static Vector3 lower, upper;
-        private static PhysicalHandDriver testHand;
-        private static CharacterContacts testContacts;
-        private static Vector3 handStart;
         private static readonly Dictionary<int, Vector3> positions = new Dictionary<int, Vector3>();
 
         static LifePlayChecks()
@@ -117,17 +114,15 @@ namespace PartyQuest.Editor
             {
                 if (stairActor != null && Vector3.Distance(stairActor.transform.position, lower) < 0.4f)
                 {
+                    stairActor.Command(LifeActivity.Roam, null);
                     stairActor.Command(LifeActivity.Pause, null);
-                    var fore = stairActor.Rig.FindBone("lForearmBend", "lForearm", "LeftForeArm");
-                    if (fore == null) { Finish(false, "missing forearm"); return; }
-                    handStart = fore.position;
-                    testHand = PhysicalHandDriver.Create("RightHand", null);
-                    testHand.SetTracked(true); testHand.SetTarget(new Pose(handStart, Quaternion.identity), true, true);
-                    Physics.SyncTransforms();
-                    testContacts = CharacterContacts.TryGrip(testHand, handStart, 0.13f);
-                    if (testContacts != stairActor.GetComponent<CharacterContacts>() || testContacts.Puppet == null
-                        || !testContacts.Puppet.Active || !testContacts.Puppet.IsHolding || testContacts.Puppet.PartCount < 12)
-                    { Finish(false, "physical limb grip"); return; }
+                    var contacts = stairActor.GetComponent<CharacterContacts>();
+                    if (contacts == null || !contacts.GetComponent<Rigidbody>().isKinematic)
+                    { Finish(false, "unstable body"); return; }
+                    if (!CheckTransfers(stairActor)) return;
+                    stairActor.Command(LifeActivity.Roam, null);
+                    stairActor.NavigateTo(lower);
+                    contacts.Push(new Vector3(12f, 25f, 0f), lower);
                     stage = 3; stairStart = Time.time; return;
                 }
                 if (Time.time - stairStart > 45f) Finish(false, "descent stalled at " + stairActor.transform.position + " " + stairActor.NavigationDebug);
@@ -135,27 +130,12 @@ namespace PartyQuest.Editor
             }
             if (stage == 3)
             {
-                float t = Time.time - stairStart;
-                testHand.SetTarget(new Pose(handStart + Vector3.up * Mathf.Min(0.20f, t * 0.12f), Quaternion.identity), true);
-                if (t < 1.5f) return;
-                var pose = testContacts.Puppet.CapturePose();
-                var entry = new SandboxSnapshot.Entry { id = 1, position = upper, rotation = Quaternion.identity, physicalPose = pose };
-                var restored = JsonUtility.FromJson<SandboxSnapshot.Entry>(JsonUtility.ToJson(entry));
-                if (restored.physicalPose == null || !testContacts.RestorePhysicalPose(restored.physicalPose))
-                { Finish(false, "physical pose snapshot"); return; }
-                testContacts.ReleaseGrip(testHand);
-                if (testContacts.Puppet.IsHolding) { Finish(false, "physical grip release"); return; }
-                Object.Destroy(testHand.gameObject); stage = 4; stairStart = Time.time; return;
-            }
-            if (stage == 4)
-            {
-                if (!testContacts.Puppet.Active)
-                {
-                    if (!CheckTransfers(stairActor)) return;
-                    Finish(true, "stairs, roster, Frank seat, body contacts, physical grip, recovery, two-hand hold, NPC transfer and door state");
-                    return;
-                }
-                if (Time.time - stairStart > 25f) Finish(false, "physical recovery timed out");
+                if (Time.time - stairStart < 0.3f) return;
+                var shift = stairActor.transform.position - lower;
+                if (Mathf.Abs(shift.y) > 0.3f || shift.magnitude > 0.8f || Vector3.Dot(stairActor.transform.up, Vector3.up) < 0.99f)
+                { Finish(false, "unstable push " + shift); return; }
+                if (Object.FindFirstObjectByType<SandboxController>() != null) { Finish(false, "sandbox active"); return; }
+                Finish(true, "normal mode, stairs, roster, seat, upright push, two-hand items and transfer");
                 return;
             }
             if (Time.time - started < 18f) return;
@@ -201,7 +181,9 @@ namespace PartyQuest.Editor
             { Finish(false, "stair endpoints unavailable"); return; }
             Debug.Log("Stair test from " + lower + " to " + upper);
             life.SetPaused(true);
-            stairActor = first; stairActor.ApplyGlobalPause(false);
+            stairActor = life.Actors.Find(a => a != null && !a.IsFrank && !a.Seated);
+            if (stairActor == null) { Finish(false, "no mobile resident"); return; }
+            stairActor.ApplyGlobalPause(false);
             if (!stairActor.PlaceAt(lower) || !stairActor.NavigateTo(upper))
             { Finish(false, "ascent path rejected"); return; }
             stage = 1; stairStart = Time.time;

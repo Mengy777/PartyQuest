@@ -13,6 +13,7 @@ Shader "PartyQuest/Menu"
         Pass
         {
             Cull Off
+            ZTest Always
             ZWrite [_ZWrite]
             Blend SrcAlpha OneMinusSrcAlpha
             CGPROGRAM

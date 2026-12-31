@@ -33,10 +33,8 @@ namespace PartyQuest.Editor
                 menu.ShowPreview(cameraObject.transform, MapVariant.Base, false);
                 if (!menu.IsOpen) throw new Exception("Map menu could not be created.");
                 Physics.SyncTransforms();
-                CheckHit(camera, new Vector3(0, 0.115f, 0), "Base map");
-                CheckHit(camera, new Vector3(0, -0.085f, 0), "Winter DLC");
-                CheckHit(camera, new Vector3(0, -0.265f, 0), "Comfort and items");
-                CheckHit(camera, new Vector3(0, -0.465f, 0), "Close");
+                menu.SelectAt(camera.transform.position + Vector3.up * 0.015f, Vector3.forward);
+                if (GameObject.Find("Normal") == null) throw new Exception("Normal mode missing");
                 Capture(camera, Path.Combine(directory, "menu.jpg"));
                 menu.Close();
 

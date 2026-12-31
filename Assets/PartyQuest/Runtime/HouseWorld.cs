@@ -74,23 +74,18 @@ namespace PartyQuest
                 navigation.Begin(environment);
                 var life = gameObject.AddComponent<HouseLife>();
                 life.Initialize(navigation, environment);
+                life.SetPaused(!Application.isBatchMode);
                 gameObject.AddComponent<HouseAmbience>().Initialize(environment);
                 characters = gameObject.AddComponent<CharacterLibrary>();
                 characters.Initialize();
             }
-            if (loaded) WorldSave.RestoreSpawn(ref spawn, ref facing);
+
             var player = new GameObject("XR Player");
             player.transform.SetPositionAndRotation(spawn, facing);
             player.AddComponent<QuestPlayer>();
 
             if (loaded)
             {
-                var head = player.transform.Find("Head");
-                if (head != null)
-                {
-                    var notice = AddText(head, "PartyQuest | Y: maps", new Vector3(0, -0.42f, 1.5f), 0.015f);
-                    Destroy(notice, 8f);
-                }
                 Debug.Log("PartyQuest: textured scene ready.");
             }
         }
@@ -278,6 +273,7 @@ namespace PartyQuest
 
     public sealed class Grabbable : MonoBehaviour
     {
+        public const int SmallPropLayer = 9;
         private Rigidbody body;
         private int originalLayer;
         private bool held;
@@ -287,7 +283,7 @@ namespace PartyQuest
         private Vector3 homeLocalPosition;
         private Quaternion homeLocalRotation;
         public bool IsHeld => held;
-        public bool CanTransferFrom(PhysicalHandDriver hand) => held && physicalOwner == hand && secondaryOwner == null;
+        public bool CanTransferFrom(PhysicalHandDriver hand) => held && physicalOwner == hand && secondaryOwner == null && originalLayer == SmallPropLayer;
         private bool hasGripRotation;
         private Quaternion gripRotation;
         private PhysicalHandDriver physicalOwner, secondaryOwner;
@@ -298,41 +294,6 @@ namespace PartyQuest
         private float primaryTime, secondaryTime;
         private bool initialized;
         private float settleUntil, stableContactSince = -1f, lastSupport = -1f;
-        private HouseActor supportActor;
-        private HouseLife supportLife;
-        private float nextSupport;
-        public Vector3 ClosestPoint(Vector3 point)
-        {
-            Vector3 best = transform.position; float distance = float.MaxValue;
-            foreach (var shape in itemShapes)
-            {
-                if (shape == null || !shape.enabled || shape.isTrigger) continue;
-                Vector3 p = shape.ClosestPoint(point); float d = (p - point).sqrMagnitude;
-                if (d < distance) { distance = d; best = p; }
-            }
-            return best;
-        }
-        private void EndSupport()
-        {
-            if (supportActor != null) supportActor.EndAssist(this);
-            supportActor = null;
-        }
-        private void SupportLargeItem()
-        {
-            if (body == null || body.mass < 2f || !held || physicalOwner == null) { EndSupport(); return; }
-            if (supportActor != null)
-            {
-                if (!supportActor.UpdateAssist(this, out var point)) { EndSupport(); nextSupport = Time.time + 1f; return; }
-                body.AddForceAtPosition(Vector3.up * Mathf.Min(60f, body.mass * 9.81f * 0.45f), point, ForceMode.Force);
-                return;
-            }
-            if (Time.time < nextSupport) return;
-            nextSupport = Time.time + 0.5f;
-            if (supportLife == null) supportLife = FindFirstObjectByType<HouseLife>();
-            if (supportLife == null) return;
-            var candidate = supportLife.FindSupport(this, out var p);
-            if (candidate != null && candidate.BeginAssist(this, p)) supportActor = candidate;
-        }
         private void Awake() => Initialize();
 
         private void Initialize()
@@ -349,6 +310,9 @@ namespace PartyQuest
             foreach (var shape in itemShapes)
                 if (shape != null && !shape.isTrigger)
                     shape.contactOffset = Mathf.Clamp(shape.bounds.size.magnitude * 0.012f, 0.003f, 0.009f);
+            if (itemShapes.Length == 1 && itemShapes[0] is BoxCollider box &&
+                Vector3.Scale(box.size, transform.lossyScale).magnitude < 0.65f)
+                gameObject.layer = SmallPropLayer;
             originalLayer = gameObject.layer;
             homePosition = transform.position;
             homeRotation = transform.rotation;
@@ -411,6 +375,8 @@ namespace PartyQuest
             {
                 held = true;
                 physicalOwner = hand;
+                // A held object must not become a step under its owner's capsule.
+                gameObject.layer = SmallPropLayer;
                 transform.SetParent(null, true);
                 localAnchor = FindAnchor(hand);
                 body.isKinematic = false;
@@ -574,7 +540,6 @@ namespace PartyQuest
         {
             if (!held) return;
             held = false;
-            EndSupport();
             RemoveGripJoint(ref primaryJoint);
             RemoveGripJoint(ref secondaryJoint);
             if (physicalOwner != null)
@@ -737,7 +702,6 @@ namespace PartyQuest
         private void FixedUpdate()
         {
             SettleOnSupport();
-            SupportLargeItem();
             if (held && physicalOwner != null && physicalOwner.Tracked)
             {
                 AdvanceGrip(primaryJoint, primaryStart, ref primaryTime);
@@ -754,7 +718,6 @@ namespace PartyQuest
 
         private void OnDestroy()
         {
-            EndSupport();
             RemoveGripJoint(ref primaryJoint);
             RemoveGripJoint(ref secondaryJoint);
             if (physicalOwner != null) { IgnoreHand(physicalOwner, false); physicalOwner.SetLoaded(false); }

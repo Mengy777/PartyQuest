@@ -16,7 +16,7 @@ namespace PartyQuest
             public Quaternion rotation;
             public bool seated, paused;
             public int carriedId = -1;
-            public List<PhysicalPuppet.PosePart> physicalPose;
+
         }
         [Serializable] public sealed class DoorEntry
         {
@@ -56,8 +56,7 @@ namespace PartyQuest
             {
                 if (actor == null) continue;
                 var e = new Entry { id = actor.IsSpawned ? sandbox.SpawnIndex(actor.gameObject) : actor.RosterIndex,
-                    position = actor.SavePosition, rotation = actor.transform.rotation, seated = actor.Seated, paused = actor.IsPaused, carriedId = actor.CarriedSnapshotId,
-                    physicalPose = actor.GetComponent<CharacterContacts>()?.Puppet?.CapturePose() };
+                    position = actor.SavePosition, rotation = actor.transform.rotation, seated = actor.Seated, paused = actor.IsPaused, carriedId = actor.CarriedSnapshotId };
                 if (actor.IsSpawned) data.spawnedActors.Add(e); else data.actors.Add(e);
             }
             foreach (var obj in sandbox.Spawned)
@@ -100,12 +99,7 @@ namespace PartyQuest
         private static void RestoreActorState(HouseActor actor, Entry e, Dictionary<int, Grabbable> items)
         {
             actor.RestorePose(e.position, e.rotation, e.seated, e.paused);
-            if (e.physicalPose != null)
-            {
-                var contacts = actor.GetComponent<CharacterContacts>();
-                if (contacts != null) contacts.RestorePhysicalPose(e.physicalPose);
-            }
-            else if (e.carriedId >= 0 && items.TryGetValue(e.carriedId, out var item)) actor.RestoreCarried(item);
+            if (e.carriedId >= 0 && items.TryGetValue(e.carriedId, out var item)) actor.RestoreCarried(item);
         }
 
         public static void RestorePending(HouseLife life, CharacterLibrary library)

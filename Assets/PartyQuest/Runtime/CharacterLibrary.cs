@@ -70,7 +70,7 @@ namespace PartyQuest
                         { Destroy(rig.gameObject); continue; }
                         var actor = rig.gameObject.AddComponent<HouseActor>();
                         actor.Initialize(rig, names[i], life, i, point);
-                        if (actor.IsFrank) actor.SeatAtAssignedChair();
+                        if (actor.IsFrank || i % 3 == 0) actor.SeatAtAssignedChair();
                     }
                 }
                 catch (Exception e) { Debug.LogError("PartyQuest: could not place " + names[i] + " " + e); }
@@ -136,8 +136,7 @@ namespace PartyQuest
         private float seatBlend, carryBlend, speechBlend;
         private Vector3 gazePoint;
         private bool hasGaze;
-        private Transform npcCarryTarget, npcGrip, npcAssistTarget;
-        public void SetNpcAssistTarget(Transform target) => npcAssistTarget = target;
+        private Transform npcCarryTarget, npcGrip;
         public Transform NpcGrip => npcGrip;
         private CharacterContacts contacts;
         private Transform leftTarget, rightTarget;
@@ -562,7 +561,6 @@ namespace PartyQuest
 
         private void Pose(float stride)
         {
-            if (contacts != null && contacts.Puppet != null && contacts.Puppet.Active) contacts.Puppet.ResetRigBones();
             if (hips != null && !firstPerson)
             {
                 Vector3 drop = -transform.up * (0.39f * seatBlend * transform.lossyScale.y);
@@ -688,7 +686,6 @@ namespace PartyQuest
             tracked = carryBlend > 0.01f;
             rightTarget = tracked ? npcCarryTarget : null;
             leftTarget = null;
-            if (npcAssistTarget != null) { tracked = true; rightTarget = npcAssistTarget; }
         }
 
         public void Stand() => Pose(0);
@@ -730,7 +727,7 @@ namespace PartyQuest
                 if (npcView == null) npcView = Camera.main;
                 float distance = npcView != null ? (npcView.transform.position - transform.position).sqrMagnitude : 0f;
                 float interval = distance > 144f ? 0.12f : distance > 36f ? 0.055f : 0.028f;
-                if (Time.time < nextNpcPose && (contacts == null || contacts.Puppet == null || !contacts.Puppet.Active)) return;
+                if (Time.time < nextNpcPose) return;
                 nextNpcPose = Time.time + interval;
                 Pose(Mathf.Sin(ambientPhase) * 24f * ambientMotion);
                 ResetBone(headBone);
@@ -767,7 +764,6 @@ namespace PartyQuest
                     chest.rotation = Quaternion.AngleAxis(-turnMotion * 7f, transform.forward)
                         * Quaternion.AngleAxis(-turnMotion * 9f + Mathf.Sin(ambientPhase) * ambientMotion * 3f, transform.up)
                         * Quaternion.AngleAxis(Mathf.Sin(npcTime * 1.9f) * 0.85f, transform.right) * chest.rotation;
-                if (contacts != null && contacts.Puppet != null && contacts.Puppet.Active) contacts.Puppet.ApplyToRig();
                 if (Time.time >= nextLightUpdate)
                 {
                     SceneLighting.Apply(litRenderers, transform.position + Vector3.up * 1.35f);

@@ -82,8 +82,7 @@ namespace PartyQuest
                         for (int i = 0; i < count; i++)
                         {
                             var hit = Hits[i];
-                            if (hit.collider == null || hit.collider.transform.IsChildOf(root) ||
-                                hit.collider.GetComponentInParent<PuppetPart>() != null) continue;
+                            if (hit.collider == null || hit.collider.transform.IsChildOf(root)) continue;
                             p.contactScale = Mathf.Min(p.contactScale, Mathf.Clamp01((hit.distance - 0.008f) / motion.magnitude));
                         }
                     }

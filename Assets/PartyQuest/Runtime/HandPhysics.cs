@@ -341,6 +341,7 @@ namespace PartyQuest
         private void OnCollisionEnter(Collision c)
         {
             contactCount++;
+            OnCollisionStay(c);
             if (c.relativeVelocity.sqrMagnitude > 1.4f)
                 PlayContact(Mathf.Min(0.4f, c.relativeVelocity.magnitude * 0.07f));
         }
@@ -350,7 +351,7 @@ namespace PartyQuest
             var character = CharacterContacts.FromCollider(c.collider);
             if (character == null) return;
             Vector3 normal = c.GetContact(0).normal;
-            float speed = Mathf.Max(0f, -Vector3.Dot(body.linearVelocity, normal));
+            float speed = Mathf.Max(0f, -Vector3.Dot(targetVelocity, normal));
             if (speed > 0f) character.Push(-normal * speed, c.GetContact(0).point);
         }
         private void OnCollisionExit(Collision c) { contactCount = Mathf.Max(0, contactCount - 1); }

@@ -164,7 +164,7 @@ namespace PartyQuest
                 door = door, control = control, center = center });
         }
 
-        public void Register(HouseActor actor) { if (!Actors.Contains(actor)) Actors.Add(actor); }
+        public void Register(HouseActor actor) { if (!Actors.Contains(actor)) Actors.Add(actor); actor.ApplyGlobalPause(Paused); }
         public void Unregister(HouseActor actor) { Actors.Remove(actor); Release(actor); ReleaseStairPass(actor); }
         public void SetPaused(bool value)
         {
@@ -312,21 +312,6 @@ namespace PartyQuest
                 if (item != null && !item.IsHeld && (item.transform.position - center).sqrMagnitude < 4f
                     && item.TakeForNpc(actor.Rig.NpcGrip)) return item;
             return null;
-        }
-
-        public HouseActor FindSupport(Grabbable item, out Vector3 point)
-        {
-            point = Vector3.zero;
-            HouseActor best = null; float distance = 0.70f * 0.70f;
-            foreach (var actor in Actors)
-            {
-                if (actor == null || !actor.CanAssist) continue;
-                Vector3 shoulder = actor.transform.position + Vector3.up * 1.4f + actor.transform.right * 0.18f;
-                Vector3 p = item.ClosestPoint(shoulder);
-                float d = (p - shoulder).sqrMagnitude;
-                if (d < distance) { distance = d; best = actor; point = p; }
-            }
-            return best;
         }
 
         public Grabbable TakeCarriedNear(PhysicalHandDriver hand, Vector3 point)

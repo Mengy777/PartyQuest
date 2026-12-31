@@ -19,13 +19,14 @@ namespace PartyQuest
 
         public void SeatAtAssignedChair()
         {
-            if (!IsFrank || life == null || agent == null) return;
-            var chair = life.Reserve(this, LifeActivity.Seat);
-            if (chair == null || !chair.frankOnly) { life.Release(this); return; }
+            if (life == null || agent == null) return;
+            var chair = IsFrank ? life.Reserve(this, LifeActivity.Seat)
+                : life.ReserveNearest(this, LifeActivity.Seat, transform.position, 3.2f);
+            if (chair == null || (IsFrank && !chair.frankOnly)) { life.Release(this); return; }
             stop = chair; activity = LifeActivity.Seat; state = State.Seated; sit = 1f;
             agent.enabled = false;
             transform.SetPositionAndRotation(chair.seat, Quaternion.LookRotation(-chair.facing, Vector3.up));
-            remaining = 65f;
+            remaining = IsFrank ? 65f : 14f + RosterIndex % 8;
         }
 
         public void RestorePose(Vector3 point, Quaternion rotation, bool seated, bool paused)
@@ -63,10 +64,6 @@ namespace PartyQuest
         private HouseActor partner;
         private Transform follow;
         private Grabbable carried;
-        private Grabbable assisting;
-        private Transform assistTarget;
-        private Vector3 assistLocal;
-        public bool CanAssist => CanChat && !physicsControlled && !Seated && assisting == null;
         private TextMesh speech;
         private float clock, remaining, sit, carry, walk, nextPlan, nextCheck, stuck, chatStart;
         private float gaitPhase, nextLook, lookUntil, lookCooldown;
@@ -75,7 +72,6 @@ namespace PartyQuest
         private float nextFootProbe;
         private Vector3 lookPoint, smoothLook, lookVelocity;
         private bool hasLook;
-        private bool physicsControlled;
         private Quaternion lastFacing;
         private float turnMotion;
         private string blockedBy = "";
@@ -160,33 +156,12 @@ namespace PartyQuest
 
         public void Push(Vector3 displacement)
         {
-            if (agent == null || !agent.enabled || !agent.isOnNavMesh || Seated) return;
+            if (agent == null || !agent.enabled || !agent.isOnNavMesh || Seated || localPause || globalPause || stairDirection != 0) return;
             displacement.y = 0f;
             if (displacement.sqrMagnitude < 0.000001f) return;
             var filter = new NavMeshQueryFilter { agentTypeID = life.Navigation.AgentType, areaMask = NavMesh.AllAreas };
             if (NavMesh.Raycast(transform.position, transform.position + displacement, out _, filter)) return;
             agent.Move(displacement);
-        }
-
-        public void SuspendForPhysics()
-        {
-            physicsControlled = true;
-            if (assisting != null) EndAssist(assisting);
-            life.Release(this); life.ReleaseStairPass(this);
-            stairDirection = 0; stop = null; partner = null;
-            if (carried != null) DropItem();
-            if (agent != null && agent.enabled) agent.enabled = false;
-        }
-
-        public bool ResumeFromPhysics(Vector3 point, Quaternion rotation)
-        {
-            if (agent == null) return false;
-            transform.SetPositionAndRotation(point, rotation);
-            agent.enabled = true;
-            if (!agent.isOnNavMesh) { agent.enabled = false; return false; }
-            agent.Warp(point); state = State.Idle; activity = LifeActivity.Roam;
-            physicsControlled = false; sit = 0f; walk = 0f; remaining = 2f;
-            UpdateAgentPause(); return true;
         }
 
         private void UpdateAgentPause()
@@ -244,7 +219,6 @@ namespace PartyQuest
 
         private void LeaveActivity()
         {
-            if (assisting != null) EndAssist(assisting);
             if (life != null) life.ReleaseStairPass(this);
             stairDirection = 0;
             if (Seated) StandUp();
@@ -270,13 +244,6 @@ namespace PartyQuest
             if (!initialized) return;
             float dt = Time.deltaTime;
             clock += dt;
-            if (physicsControlled)
-            { Rig.SetNpcPose(0f, 0f, gaitPhase, false, Vector3.zero, 0f, 0f); return; }
-            if (assisting != null && state == State.Idle)
-            {
-                // The object updates the reachable hand target while it is supported.
-                remaining = Mathf.Max(remaining, 1f);
-            }
             if (!localPause && !globalPause)
             {
                 remaining -= dt;
@@ -542,38 +509,6 @@ namespace PartyQuest
             agent.isStopped = CheckDoorAndObstacle(d.sqrMagnitude > 0.03f ? d.normalized : transform.forward);
         }
 
-        public bool BeginAssist(Grabbable item, Vector3 point)
-        {
-            if (!CanAssist || item == null) return false;
-            if (assistTarget == null)
-            {
-                assistTarget = new GameObject("Assistance hand target").transform;
-                assistTarget.SetParent(transform, false);
-            }
-            assistLocal = item.transform.InverseTransformPoint(point);
-            assistTarget.SetPositionAndRotation(point, Quaternion.LookRotation(transform.forward, Vector3.up));
-            assisting = item; Rig.SetNpcAssistTarget(assistTarget);
-            return true;
-        }
-
-        public bool UpdateAssist(Grabbable item, out Vector3 point)
-        {
-            point = Vector3.zero;
-            if (assisting != item || assistTarget == null || physicsControlled || localPause || globalPause) return false;
-            point = item.transform.TransformPoint(assistLocal);
-            Vector3 shoulder = transform.position + Vector3.up * 1.4f + transform.right * 0.18f;
-            if ((point - shoulder).sqrMagnitude > 0.78f * 0.78f) return false;
-            assistTarget.SetPositionAndRotation(point, Quaternion.LookRotation(transform.forward, Vector3.up));
-            return true;
-        }
-
-        public void EndAssist(Grabbable item)
-        {
-            if (assisting != item) return;
-            assisting = null;
-            if (Rig != null) Rig.SetNpcAssistTarget(null);
-        }
-
         public float CarriedDistanceSquared(Vector3 point)
         {
             return carried != null && Rig != null && Rig.NpcGrip != null
@@ -589,7 +524,7 @@ namespace PartyQuest
 
         public bool CanReceiveItem(Vector3 point, float radius)
         {
-            return carried == null && !physicsControlled && Rig != null && Rig.NpcGrip != null
+            return carried == null && Rig != null && Rig.NpcGrip != null
                 && (Rig.NpcGrip.position - point).sqrMagnitude <= radius * radius;
         }
 
