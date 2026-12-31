@@ -21,6 +21,78 @@ namespace PartyQuest
         private Shader shader;
         private bool fontDirty;
 
+        private HouseActor resident;
+        private readonly Mesh[] sectors = new Mesh[4];
+        private readonly Material[] fills = new Material[4];
+        private static readonly string[] choices = { "Talk", "Greet", "Cancel", "Ask about plans" };
+        private static readonly Color idle = new Color(0.045f, 0.075f, 0.12f, 0.94f);
+        public bool IsWheel => sectors[0] != null && IsOpen;
+
+        public bool TryInteract(Transform head, Vector3 origin, Vector3 direction)
+        {
+            if (IsOpen || !Physics.Raycast(origin, direction, out var hit, 2.4f, ~4, QueryTriggerInteraction.Ignore))
+                return false;
+            var actor = hit.collider.GetComponentInParent<HouseActor>();
+            if (actor == null || (actor.transform.position - head.position).sqrMagnitude > 10f) return false;
+            resident = actor;
+            anchor = head;
+            Build(head, MapVariant.Base, false);
+            if (!IsOpen) { resident = null; return false; }
+            Vector3 toward = (hit.point - head.position).normalized;
+            if (toward.sqrMagnitude < 0.5f) toward = head.forward;
+            root.transform.SetPositionAndRotation(head.position + toward * 1.1f, Quaternion.LookRotation(toward, Vector3.up));
+            return true;
+        }
+
+        private void Wheel()
+        {
+            textMaterial = CreateMaterial(Color.white, true);
+            Label(resident.CharacterName, new Vector3(0, 0, -0.01f), 0.17f, 0.032f, Color.white);
+            for (int i = 0; i < 4; i++)
+            {
+                var go = new GameObject(choices[i]);
+                go.transform.SetParent(root.transform, false);
+                var v = new Vector3[50];
+                var triangles = new int[144];
+                for (int j = 0; j <= 24; j++)
+                {
+                    float a = (i * 90f - 44f + j * 88f / 24f) * Mathf.Deg2Rad;
+                    var axis = new Vector3(Mathf.Sin(a), Mathf.Cos(a), 0);
+                    int k = j * 2;
+                    v[k] = axis * 0.106f; v[k + 1] = axis * 0.337f;
+                    if (j == 24) continue;
+                    int t = j * 6;
+                    triangles[t] = k; triangles[t+1] = k+1; triangles[t+2] = k+2;
+                    triangles[t+3] = k+2; triangles[t+4] = k+1; triangles[t+5] = k+3;
+                }
+                sectors[i] = new Mesh { vertices = v, triangles = triangles };
+                go.AddComponent<MeshFilter>().sharedMesh = sectors[i];
+                fills[i] = CreateMaterial(idle);
+                go.AddComponent<MeshRenderer>().sharedMaterial = fills[i];
+                Label(choices[i], v[25].normalized * 0.22f - Vector3.forward * 0.005f, 0.19f, 0.034f, Color.white);
+            }
+            RebuildLabels();
+        }
+
+        public static int SectorAt(Vector2 p)
+        {
+            if (p.sqrMagnitude < 0.106f * 0.106f || p.sqrMagnitude > 0.337f * 0.337f) return -1;
+            float angle = Mathf.Repeat(Mathf.Atan2(p.x, p.y) * Mathf.Rad2Deg + 45f, 360f);
+            return Mathf.Abs(angle % 90f - 45f) <= 44f ? Mathf.FloorToInt(angle / 90f) : -1;
+        }
+
+        private int Hover(Vector3 origin, Vector3 direction, out Vector3 end)
+        {
+            var ray = new Ray(origin, direction);
+            var plane = new Plane(root.transform.forward, root.transform.position);
+            bool hit = plane.Raycast(ray, out float d) && d <= 4f;
+            end = ray.GetPoint(hit ? d : 1f);
+            int selected = hit ? SectorAt(root.transform.InverseTransformPoint(end)) : -1;
+            for (int i = 0; i < 4; i++)
+                fills[i].SetColor("_Color", i == selected ? new Color(0.04f, 0.43f, 0.38f) : idle);
+            return selected;
+        }
+
         public bool IsOpen => root != null;
 
         public void Show(Transform head, HouseWorld currentWorld)
@@ -55,6 +127,7 @@ namespace PartyQuest
             root = new GameObject("PartyQuest welcome");
             root.transform.SetPositionAndRotation(head.position + forward * 1.6f, Quaternion.LookRotation(forward, Vector3.up));
 
+            if (resident != null) { Wheel(); return; }
             var panel = CreateMaterial(new Color(0.035f, 0.055f, 0.085f, 0.97f));
             panel.renderQueue = 2990;
             var normal = CreateMaterial(new Color(0.12f, 0.19f, 0.26f, 0.91f));
@@ -126,6 +199,9 @@ namespace PartyQuest
 
         public void Update()
         {
+            if (IsOpen && sectors[0] != null && (resident == null || anchor == null ||
+                (resident.transform.position - anchor.position).sqrMagnitude > 12.25f))
+            { Close(); return; }
             if (IsOpen && fontDirty)
             {
                 font.RequestCharactersInTexture(Glyphs, FontSize, FontStyle.Normal);
@@ -143,6 +219,13 @@ namespace PartyQuest
         public void SelectAt(Vector3 origin, Vector3 direction)
         {
             if (!IsOpen) return;
+            if (IsWheel)
+            {
+                int action = Hover(origin, direction, out _);
+                if (resident != null && action >= 0 && action != 2) resident.Respond(action, anchor);
+                Close();
+                return;
+            }
             var ray = new Ray(origin, direction);
             if (primary.Raycast(ray, out _, 5f))
             {
@@ -159,12 +242,14 @@ namespace PartyQuest
         {
             end = origin + direction * 2f;
             if (!IsOpen) return false;
+            if (IsWheel) { Hover(origin, direction, out end); return true; }
             var plane = new Plane(root.transform.forward, root.transform.position);
             float distance = 2f;
             if (plane.Raycast(new Ray(origin, direction), out float planeDistance) && planeDistance <= 5f)
                 distance = planeDistance;
             end = origin + direction * distance;
-            if (primary.Raycast(new Ray(origin, direction), out var hit, 5f)) end = hit.point;
+            var ray = new Ray(origin, direction);
+            if (primary.Raycast(ray, out var hit, 5f) || (back != null && back.Raycast(ray, out hit, 5f))) end = hit.point;
             return true;
         }
 
@@ -172,11 +257,13 @@ namespace PartyQuest
         {
             ClearVisuals();
             if (life != null) life.SetPaused(false);
-            life = null; anchor = null;
+            life = null; anchor = null; resident = null;
         }
 
         private void ClearVisuals()
         {
+            for (int i = 0; i < sectors.Length; i++)
+            { Release(sectors[i]); sectors[i] = null; fills[i] = null; }
             Font.textureRebuilt -= OnFontRebuilt;
             foreach (var label in labels) Release(label.Mesh);
             labels.Clear();

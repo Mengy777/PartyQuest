@@ -134,6 +134,7 @@ namespace PartyQuest
         private Vector3 hipsRestPosition;
         private float crouch;
         private float seatBlend, carryBlend, speechBlend;
+        public float GreetingNod { get; set; }
         private Vector3 gazePoint;
         private bool hasGaze;
         private Transform npcCarryTarget, npcGrip;
@@ -742,7 +743,7 @@ namespace PartyQuest
                                 Quaternion.FromToRotation(transform.forward, direction.normalized), 58f);
                     }
                     headBone.rotation = turn * Quaternion.AngleAxis(
-                        Mathf.Sin(npcTime * 4f) * 2f * speechBlend, transform.right) * headBone.rotation;
+                        GreetingNod + Mathf.Sin(npcTime * 4f) * 2f * speechBlend, transform.right) * headBone.rotation;
                 }
                 if (Time.time >= nextSaccade)
                 {

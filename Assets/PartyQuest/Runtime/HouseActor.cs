@@ -268,7 +268,10 @@ namespace PartyQuest
             sit = Mathf.MoveTowards(sit, Seated && state != State.Standing ? 1f : 0f, dt * 2f);
             carry = Mathf.MoveTowards(carry, carried != null ? 1f : 0f, dt * 3f);
             UpdateGaze(dt);
-            Rig.SetNpcPose(sit, walk, gaitPhase, hasLook, smoothLook, carry, state == State.Chat ? 1f : 0f, turnMotion);
+            Rig.SetNpcPose(sit, walk, gaitPhase, hasLook, smoothLook, carry, Replying || state == State.Chat ? 1f : 0f, turnMotion);
+            float nodTime = 3.4f - (replyUntil - Time.time);
+            Rig.GreetingNod = Replying && greeting && nodTime < 0.7f
+                ? 9f * Mathf.Pow(Mathf.Sin(Mathf.PI * nodTime / 0.7f), 2f) : 0f;
             UpdateSpeech();
         }
 
@@ -276,7 +279,8 @@ namespace PartyQuest
         {
             float now = Time.time;
             Vector3 eye = transform.position + Vector3.up * 1.6f;
-            if (partner != null && (state == State.Chat || activity == LifeActivity.Conversation))
+            if (Replying) { lookPoint = listener.position; lookUntil = replyUntil; }
+            else if (partner != null && (state == State.Chat || activity == LifeActivity.Conversation))
             { lookPoint = partner.transform.position + Vector3.up * 1.55f; lookUntil = now + 0.4f; }
             else if (now >= nextLook)
             {
@@ -553,13 +557,48 @@ namespace PartyQuest
             item.ReleaseFromNpc(p);
         }
 
+        private string response;
+        private float replyUntil;
+        private Transform listener;
+        private int conversationTurn;
+        private bool greeting;
+        private static readonly string[] SmallTalk = {
+            "The garden is quiet tonight.", "Have you seen the paintings upstairs?",
+            "I like the view from the patio.", "The kitchen gets busy around now.",
+            "That sofa looks comfortable.", "It's nice to have everyone here."
+        };
+        private bool Replying => listener != null && Time.time < replyUntil &&
+            (listener.position - transform.position).sqrMagnitude < 12.25f;
+
+        public void Respond(int choice, Transform player)
+        {
+            if (player == null || localPause || globalPause) return;
+            listener = player;
+            replyUntil = Time.time + 3.4f;
+            greeting = choice == 1;
+            if (choice == 1) response = "Hey! Good to see you.";
+            else if (choice == 3)
+            {
+                switch (activity)
+                {
+                    case LifeActivity.Seat: response = "Taking a little break."; break;
+                    case LifeActivity.Kitchen: response = "Looking for a snack."; break;
+                    case LifeActivity.Fireplace: response = "Warming up by the fire."; break;
+                    case LifeActivity.HotTub: response = "Getting some fresh air."; break;
+                    case LifeActivity.Conversation: response = "Just catching up."; break;
+                    default: response = "Just looking around."; break;
+                }
+            }
+            else response = SmallTalk[Mathf.Abs((RosterIndex + conversationTurn++) % SmallTalk.Length)];
+        }
+
         private void UpdateSpeech()
         {
             bool speak = state == State.Chat && partner != null && !localPause && !globalPause;
-            if (!speak) { if (speech != null) speech.gameObject.SetActive(false); return; }
+            if (!speak && !Replying) { if (speech != null) speech.gameObject.SetActive(false); return; }
             int turn = Mathf.FloorToInt((Time.time - chatStart) / 2.8f);
-            bool first = string.CompareOrdinal(CharacterName, partner.CharacterName) < 0;
-            if ((turn % 2 == 0) != first) { if (speech != null) speech.gameObject.SetActive(false); return; }
+            bool first = partner != null && string.CompareOrdinal(CharacterName, partner.CharacterName) < 0;
+            if (!Replying && (turn % 2 == 0) != first) { if (speech != null) speech.gameObject.SetActive(false); return; }
             if (speech == null)
             {
                 var go = new GameObject("Conversation");
@@ -572,7 +611,7 @@ namespace PartyQuest
                 speech.color = new Color(0.92f, 0.97f, 1f);
             }
             speech.gameObject.SetActive(true);
-            speech.text = Lines[(turn + Mathf.Abs(CharacterName.GetHashCode() % Lines.Length)) % Lines.Length];
+            speech.text = Replying ? response : Lines[(turn + Mathf.Abs(CharacterName.GetHashCode() % Lines.Length)) % Lines.Length];
             speech.transform.position = transform.position + Vector3.up * 1.92f;
             if (life.View != null) speech.transform.rotation = Quaternion.LookRotation(
                 speech.transform.position - life.View.transform.position, Vector3.up);

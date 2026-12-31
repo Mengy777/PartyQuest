@@ -309,6 +309,7 @@ namespace PartyQuest
                 if (mapMenu.IsOpen)
                 {
                     SetHint("");
+                    if (mapMenu.IsWheel) mapMenu.PointerEnd(head.position, head.forward, out _);
                     if (mouse.leftButton.wasPressedThisFrame || keyboard.eKey.wasPressedThisFrame)
                         mapMenu.SelectAt(head.position, head.forward);
                     return;
@@ -318,7 +319,7 @@ namespace PartyQuest
                     (keyboard.wKey.isPressed ? 1 : 0) - (keyboard.sKey.isPressed ? 1 : 0));
                 MovePlayer(input, head.forward);
                 SetHint(desktopHeld != null ? "F: Drop" : InteractionQueries.Hint(head.position, head.forward, false));
-                if (keyboard.eKey.wasPressedThisFrame)
+                if (keyboard.eKey.wasPressedThisFrame && !mapMenu.TryInteract(head, head.position, head.forward))
                     TryDoor(head.position, head.forward);
                 if (keyboard.fKey.wasPressedThisFrame)
                 {
@@ -536,7 +537,7 @@ namespace PartyQuest
                 bool pressing = trigger.ReadValue<float>() > 0.7f;
                 if (menu.IsOpen)
                 {
-                    if (held != null) { held.ReleaseHand(driver); held = null; }
+                    if (held != null && (!menu.IsWheel || grip.ReadValue<float>() < 0.65f)) { held.ReleaseHand(driver); held = null; }
                     if (rightSide && pressing && !triggerDown) menu.SelectAt(AimPose.position, AimPose.forward);
                     triggerDown = pressing; gripDown = grip.ReadValue<float>() > 0.65f;
                     return;
@@ -564,7 +565,8 @@ namespace PartyQuest
                 if (pressing && !triggerDown)
                 {
                     // Controls are operated at the hand, with no distant door toggle.
-                    if (InteractionQueries.ActivateNear(Visual.position + Visual.forward * 0.06f))
+                    if (InteractionQueries.ActivateNear(Visual.position + Visual.forward * 0.06f)
+                        || (rightSide && held == null && menu.TryInteract(player.head, AimPose.position, AimPose.forward)))
                         Pulse(0.25f, 0.05f);
                 }
                 triggerDown = pressing;

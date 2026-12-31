@@ -24,6 +24,14 @@ namespace PartyQuest.Editor
             camera.backgroundColor = new Color(0.025f, 0.035f, 0.055f);
             camera.fieldOfView = 42;
             camera.nearClipPlane = 0.03f;
+            Vector2[] spokes = { Vector2.up, Vector2.right, Vector2.down, Vector2.left };
+            for (int i = 0; i < spokes.Length; i++)
+                if (MapSelectionMenu.SectorAt(spokes[i] * 0.22f) != i)
+                    throw new Exception("Interaction direction " + i);
+            if (MapSelectionMenu.SectorAt(Vector2.zero) != -1 ||
+                MapSelectionMenu.SectorAt(Vector2.one * 0.14f) != -1 ||
+                MapSelectionMenu.SectorAt(Vector2.right * 0.4f) != -1)
+                throw new Exception("Wheel dead zones");
             var menu = new MapSelectionMenu();
             GameObject handsRoot = null;
             ProceduralHand left = null, right = null;
