@@ -43,6 +43,18 @@ float3 PQFireGlow(float3 p, float3 n)
     return float3(1, 0.33, 0.085) * (wa * facingA + wb * facingB * 0.75) * flicker;
 }
 
+// The water's colored reflection is confined to the edge of the outdoor tub.
+float3 PQWaterGlow(float3 p, float3 n)
+{
+    float3 delta = p - float3(1.8, 1.04, -16.9);
+    float edge = max(abs(delta.x) / 2.0, abs(delta.z) / 2.0);
+    if (edge > 2.0 || abs(delta.y) > 1.7) return 0;
+    float falloff = (1 - smoothstep(0.85, 2.0, edge)) * (1 - smoothstep(0.2, 1.7, abs(delta.y)));
+    float ripple = 0.83 + 0.10 * sin(p.x * 9 + p.z * 6 + _Time.y * 1.7)
+        + 0.07 * sin(p.z * 13 - p.x * 4 - _Time.y * 1.3);
+    return float3(0.025, 0.105, 0.13) * falloff * ripple * (0.55 + 0.45 * saturate(n.y));
+}
+
 float3 PQLimitHighlights(float3 color)
 {
     float peak = max(color.r, max(color.g, color.b));

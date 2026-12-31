@@ -69,6 +69,12 @@ namespace PartyQuest
             CharacterLibrary characters = null;
             if (loaded)
             {
+                var environment = transform.Find("House Party environment");
+                var navigation = gameObject.AddComponent<HouseNavigation>();
+                navigation.Begin(environment);
+                var life = gameObject.AddComponent<HouseLife>();
+                life.Initialize(navigation, environment);
+                gameObject.AddComponent<HouseAmbience>().Initialize(environment);
                 characters = gameObject.AddComponent<CharacterLibrary>();
                 characters.Initialize();
             }
@@ -126,7 +132,26 @@ namespace PartyQuest
         private Vector3 closedPosition, slideOffset;
         private float slideAmount;
         private bool automatic;
-        private float velocity, manualTime;
+        private float velocity, manualTime, npcCloseAt;
+        public bool PassageOpen => sliding ? slideAmount >= 0.78f : Mathf.Abs(angle) >= 75f;
+        public void OpenForNpc()
+        {
+            if (open && npcCloseAt == 0f) return;
+            if (!open)
+            {
+                open = true;
+                automatic = true;
+                velocity = 0f;
+                WorldAudio.Play(WorldAudio.Effect.Door, transform.position, 0.4f);
+            }
+            npcCloseAt = Time.time + 5f;
+        }
+        public void ResetForHouse()
+        {
+            open = false; angle = 0f; slideAmount = 0f;
+            velocity = 0f; manualTime = 0f; npcCloseAt = 0f; automatic = false;
+            ApplyPose();
+        }
         public void SetDirection(float value) { direction = Mathf.Sign(value); }
         public void SetClosedRotation(float value)
         {
@@ -156,6 +181,7 @@ namespace PartyQuest
         }
         public void Toggle()
         {
+            npcCloseAt = 0f;
             open = !open;
             automatic = true;
             velocity = 0f;
@@ -165,6 +191,7 @@ namespace PartyQuest
         {
             if (displacement.sqrMagnitude < 0.000001f) return;
             automatic = false;
+            npcCloseAt = 0f;
             manualTime = Time.time + 0.12f;
             if (sliding)
             {
@@ -196,6 +223,11 @@ namespace PartyQuest
 
         public void Advance(float deltaTime)
         {
+            if (npcCloseAt > 0f && Time.time >= npcCloseAt)
+            {
+                npcCloseAt = 0f;
+                if (open) { open = false; automatic = true; velocity = 0f; }
+            }
             if (automatic)
             {
                 if (sliding)
@@ -246,7 +278,16 @@ namespace PartyQuest
         {
             if (initialized) return;
             body = GetComponent<Rigidbody>();
+            if (body != null)
+            {
+                body.interpolation = RigidbodyInterpolation.Interpolate;
+                body.solverIterations = 8; body.solverVelocityIterations = 3;
+                body.sleepThreshold = 0.025f; body.maxDepenetrationVelocity = 2f;
+            }
             itemShapes = GetComponentsInChildren<Collider>(true);
+            foreach (var shape in itemShapes)
+                if (shape != null && !shape.isTrigger)
+                    shape.contactOffset = Mathf.Clamp(shape.bounds.size.magnitude * 0.012f, 0.003f, 0.009f);
             originalLayer = gameObject.layer;
             homePosition = transform.position;
             homeRotation = transform.rotation;
@@ -342,7 +383,11 @@ namespace PartyQuest
             // prevents a heavy object from drifting away from the hand.
             joint.xMotion = joint.yMotion = joint.zMotion = ConfigurableJointMotion.Limited;
             joint.linearLimit = new SoftJointLimit { limit = 0.10f };
-            var linear = new JointDrive { positionSpring = 900f, positionDamper = 38f, maximumForce = 140f };
+            float mass = Mathf.Clamp(body.mass, 0.1f, 8f);
+            float reducedMass = mass * hand.Body.mass / (mass + hand.Body.mass);
+            float spring = Mathf.Clamp(480f + mass * 100f, 490f, 1100f);
+            float damping = 2f * Mathf.Sqrt(spring * reducedMass) * 1.05f;
+            var linear = new JointDrive { positionSpring = spring, positionDamper = damping, maximumForce = 140f };
             joint.xDrive = joint.yDrive = joint.zDrive = linear;
             joint.angularXMotion = joint.angularYMotion = joint.angularZMotion = ConfigurableJointMotion.Free;
             if (lockRotation)
@@ -490,6 +535,72 @@ namespace PartyQuest
             body.useGravity = !SandboxController.FloatItems;
             body.linearVelocity = Vector3.ClampMagnitude(velocity, 6f);
             WorldAudio.Play(WorldAudio.Effect.Grab, transform.position, 0.35f);
+        }
+
+        public int SnapshotId { get; private set; } = -1;
+        public void SetSnapshotId(int id) => SnapshotId = id;
+
+        public bool AtHome
+        {
+            get
+            {
+                if (homeParent != null && transform.parent == homeParent)
+                    return (transform.localPosition - homeLocalPosition).sqrMagnitude < 0.0004f
+                        && Quaternion.Angle(transform.localRotation, homeLocalRotation) < 2f;
+                return (transform.position - homePosition).sqrMagnitude < 0.0004f
+                    && Quaternion.Angle(transform.rotation, homeRotation) < 2f;
+            }
+        }
+
+        public bool RestoreWorldPose(Vector3 position, Quaternion rotation)
+        {
+            if (held || body == null) return false;
+            if (!ResetToHome()) return false;
+            if (AtHome && (transform.position - position).sqrMagnitude < 0.0004f
+                && Quaternion.Angle(transform.rotation, rotation) < 2f) return true;
+            transform.SetParent(null, true);
+            body.position = position; body.rotation = rotation;
+            body.linearVelocity = Vector3.zero; body.angularVelocity = Vector3.zero;
+            body.isKinematic = false; body.useGravity = !SandboxController.FloatItems;
+            body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            return true;
+        }
+
+        private bool[] npcShapeStates;
+
+        public bool TakeForNpc(Transform grip)
+        {
+            if (held || body == null || grip == null) return false;
+            held = true;
+            body.collisionDetectionMode = CollisionDetectionMode.Discrete;
+            body.isKinematic = true;
+            npcShapeStates = new bool[itemShapes.Length];
+            for (int i = 0; i < itemShapes.Length; i++)
+            {
+                if (itemShapes[i] == null) continue;
+                npcShapeStates[i] = itemShapes[i].enabled;
+                itemShapes[i].enabled = false;
+            }
+            transform.SetParent(grip, false);
+            transform.localPosition = Vector3.zero;
+            transform.localRotation = Quaternion.identity;
+            return true;
+        }
+
+        public void ReleaseFromNpc(Vector3 position)
+        {
+            if (npcShapeStates == null || body == null) return;
+            transform.SetParent(null, true);
+            body.position = position;
+            body.linearVelocity = Vector3.zero;
+            body.angularVelocity = Vector3.zero;
+            held = false;
+            body.isKinematic = false;
+            body.useGravity = !SandboxController.FloatItems;
+            body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            for (int i = 0; i < itemShapes.Length; i++)
+                if (itemShapes[i] != null) itemShapes[i].enabled = npcShapeStates[i];
+            npcShapeStates = null;
         }
 
         public void PrepareSpawn()

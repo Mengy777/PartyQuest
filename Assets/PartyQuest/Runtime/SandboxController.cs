@@ -69,20 +69,34 @@ namespace PartyQuest
             return n < overlaps.Length;
         }
 
+        private readonly List<int> spawnIndices = new List<int>();
+        public IReadOnlyList<GameObject> Spawned => spawned;
+        public int SpawnIndex(GameObject obj) => spawnIndices.Count > spawned.IndexOf(obj) && spawned.IndexOf(obj) >= 0
+            ? spawnIndices[spawned.IndexOf(obj)] : -1;
+
         public string Spawn(bool characters, int index)
+        {
+            if (!Placement(characters, out var point, out var rotation)) return "No clear floor ahead";
+            return SpawnAt(characters, index, characters ? point : point + Vector3.up * 0.20f, rotation);
+        }
+
+        public string SpawnAt(bool characters, int index, Vector3 point, Quaternion rotation)
         {
             if (!ready || index < 0 || index >= Count(characters)) return "Unavailable";
             if (spawned.Count >= 24 || (characters && actors.Count >= 6)) return "Spawn limit reached";
-            if (!Placement(characters, out var point, out var rotation)) return "No clear floor ahead";
             GameObject instance;
             if (characters)
             {
                 var rig = library.Create(library.Names[index], container.transform, false);
                 if (rig == null) return "Character unavailable";
-                rig.transform.SetPositionAndRotation(point, rotation);
-                rig.Stand();
-                rig.SetAmbientMotion(0f, Time.time);
-                rig.enabled = !ActorsPaused;
+                var life = FindFirstObjectByType<HouseLife>();
+                if (life == null || !life.Ready || !life.Navigation.Sample(point, 0.75f, out point))
+                { Destroy(rig.gameObject); return "Navigation not ready here"; }
+                var actor = rig.gameObject.AddComponent<HouseActor>();
+                actor.Initialize(rig, library.Names[index], life, 100 + actors.Count, point);
+                actor.MarkSpawned();
+                rig.transform.rotation = rotation;
+                actor.ApplyGlobalPause(life.Paused);
                 actors.Add(rig);
                 instance = rig.gameObject;
             }
@@ -90,27 +104,49 @@ namespace PartyQuest
             {
                 var source = catalog[index];
                 if (source == null || source.IsHeld) return "Item unavailable";
-                instance = Instantiate(source.gameObject, point + Vector3.up * 0.20f, rotation, container.transform);
+                instance = Instantiate(source.gameObject, point, rotation, container.transform);
                 var item = instance.GetComponent<Grabbable>();
                 if (item == null) { Destroy(instance); return "Item unavailable"; }
+                item.SetSnapshotId(-1);
                 item.PrepareSpawn();
             }
-            spawned.Add(instance);
+            spawned.Add(instance); spawnIndices.Add(index);
             return "Spawned " + NameAt(characters, index);
+        }
+
+        public HouseActor RestoreActor(int index, Vector3 point, Quaternion rotation)
+        {
+            if (SpawnAt(true, index, point, rotation).StartsWith("Spawned", StringComparison.Ordinal))
+                return spawned[spawned.Count - 1].GetComponent<HouseActor>();
+            return null;
         }
 
         public string ClearSpawned()
         {
             int count = spawned.Count;
             foreach (var obj in spawned) if (obj != null) Destroy(obj);
-            spawned.Clear(); actors.Clear();
+            spawned.Clear(); spawnIndices.Clear(); actors.Clear();
             return "Removed " + count;
+        }
+
+        public string ResetHouse()
+        {
+            ClearSpawned();
+            ActorsPaused = false;
+            var life = FindFirstObjectByType<HouseLife>();
+            if (life != null) life.ResetActors();
+            foreach (var door in FindObjectsByType<DoorHinge>(FindObjectsSortMode.None)) door.ResetForHouse();
+            int count = 0;
+            foreach (var item in FindObjectsByType<Grabbable>(FindObjectsSortMode.None))
+                if (item.ResetToHome()) count++;
+            return "House reset, items " + count;
         }
 
         public string ToggleActors()
         {
-            ActorsPaused = !ActorsPaused;
-            foreach (var actor in actors) if (actor != null) actor.enabled = !ActorsPaused;
+            var life = FindFirstObjectByType<HouseLife>();
+            ActorsPaused = life != null ? !life.Paused : !ActorsPaused;
+            if (life != null) life.SetPaused(ActorsPaused);
             return ActorsPaused ? "Actors paused" : "Actors active";
         }
 

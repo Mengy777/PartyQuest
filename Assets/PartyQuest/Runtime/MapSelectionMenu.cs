@@ -18,10 +18,16 @@ namespace PartyQuest
         private Transform menuHead;
         private bool settingsPage, utilityPage, calibrationPage, calibrateLeft = true, calibrateRotation;
         private bool sandboxPage, extrasPage, charactersPage;
+        private bool lifePage, snapshotPage;
+        private HouseLife life;
+        private HouseActor selectedActor;
+        private Collider lifeButton, nextActorButton, followActorButton, seatActorButton, pauseActorButton,
+            roamActorButton, kitchenActorButton, placeActorButton, snapshotButton, saveWorldButton, loadWorldButton;
         private int sandboxPageIndex;
         private SandboxController sandbox;
         private Collider sandboxButton, extrasButton, categoryButton, previousButton, nextButton;
-        private Collider clearSpawnedButton, floatButton, pauseButton, heightButton, hapticsButton, resetItemsButton;
+        private Collider clearSpawnedButton, floatButton, pauseButton, heightButton, hapticsButton, resetItemsButton, resetHouseButton;
+        private bool confirmHouseReset;
         private readonly Collider[] spawnButtons = new Collider[3];
         private int calibrationAxis;
         private Collider utilityButton, saveButton, loadButton, effectsButton, ambienceButton;
@@ -39,7 +45,9 @@ namespace PartyQuest
             if (IsOpen || currentWorld == null) return;
             world = currentWorld;
             menuHead = head;
-            settingsPage = utilityPage = calibrationPage = sandboxPage = extrasPage = false;
+            settingsPage = utilityPage = calibrationPage = sandboxPage = extrasPage = lifePage = snapshotPage = false;
+            life = Object.FindFirstObjectByType<HouseLife>();
+            selectedActor = life != null ? life.Nearest(head.position, head.forward) : null;
             sandbox = Object.FindFirstObjectByType<SandboxController>();
             if (sandbox != null) sandbox.Prepare(head);
             status = "";
@@ -76,6 +84,34 @@ namespace PartyQuest
             var accent = CreateMaterial(new Color(0.15f, 0.70f, 0.61f));
             textMaterial = CreateMaterial(Color.white, true);
             Box("Panel", Vector3.zero, new Vector3(1.38f, 1.08f, 0.035f), panel);
+            if (lifePage)
+            {
+                Label("House life", new Vector3(0, 0.425f, -0.023f), 1.10f, 0.065f, Color.white);
+                nextActorButton = Button("Person: " + (selectedActor != null ? selectedActor.CharacterName : "None") + "  >",
+                    0.30f, 1.12f, selected, Color.white, 0.078f);
+                followActorButton = Button("Follow player", 0.20f, 1.12f, normal, Color.white, 0.078f);
+                seatActorButton = Button("Sit nearby", 0.10f, 1.12f, normal, Color.white, 0.078f);
+                kitchenActorButton = Button("Visit kitchen", 0f, 1.12f, normal, Color.white, 0.078f);
+                pauseActorButton = Button("Pause person", -0.10f, 1.12f, normal, Color.white, 0.078f);
+                roamActorButton = Button("Resume roaming", -0.20f, 1.12f, normal, Color.white, 0.078f);
+                placeActorButton = Button("Place in front", -0.30f, 1.12f, normal, Color.white, 0.078f);
+                snapshotButton = Button("Save and load house", -0.39f, 1.12f, normal, Color.white, 0.078f);
+                backButton = Button("Back", -0.49f, 0.48f, normal, Color.white, 0.075f, -0.29f);
+                closeButton = Button("Close", -0.49f, 0.48f, normal, Color.white, 0.075f, 0.29f);
+                RebuildLabels(); return;
+            }
+            if (snapshotPage)
+            {
+                Label("House snapshot", new Vector3(0, 0.425f, -0.023f), 1.10f, 0.065f, Color.white);
+                saveWorldButton = Button("Save house state", 0.20f, 1.12f, normal, Color.white, 0.11f);
+                loadWorldButton = Button(SandboxSnapshot.Exists ? "Load house state" : "No house save",
+                    0.04f, 1.12f, normal, Color.white, 0.11f);
+                resetHouseButton = Button(confirmHouseReset ? "Confirm reset house" : "Reset entire house", -0.12f, 1.12f, normal, Color.white, 0.11f);
+                Label(status, new Vector3(0, -0.27f, -0.024f), 1.10f, 0.038f, Color.white);
+                backButton = Button("Back", -0.44f, 0.48f, normal, Color.white, 0.095f, -0.29f);
+                closeButton = Button("Close", -0.44f, 0.48f, normal, Color.white, 0.095f, 0.29f);
+                RebuildLabels(); return;
+            }
             if (sandboxPage)
             {
                 Label("Sandbox catalog", new Vector3(0, 0.425f, -0.023f), 1.10f, 0.065f, Color.white);
@@ -167,11 +203,10 @@ namespace PartyQuest
             winterButton = Button("Winter DLC", 0.025f, 1.12f,
                 !winterAvailable ? disabled : active == MapVariant.Winter ? selected : normal,
                 winterAvailable ? Color.white : new Color(0.70f, 0.75f, 0.80f));
-            sandboxButton = Button("Sandbox mods", -0.095f, 1.12f, selected, Color.white, 0.095f);
-            settingsButton = Button("Comfort and items", -0.205f, 1.12f, normal, Color.white, 0.095f);
-            utilityButton = Button("Save and audio", -0.315f, 1.12f, normal, Color.white, 0.095f);
-            Label(winterAvailable ? "Select with trigger" : "Winter content not installed",
-                new Vector3(0, -0.405f, -0.024f), 1.12f, 0.038f, new Color(0.72f, 0.80f, 0.85f));
+            sandboxButton = Button("Sandbox mods", -0.085f, 1.12f, selected, Color.white, 0.095f);
+            lifeButton = Button("House life", -0.19f, 1.12f, normal, Color.white, 0.095f);
+            settingsButton = Button("Comfort and items", -0.295f, 1.12f, normal, Color.white, 0.095f);
+            utilityButton = Button("Save and audio", -0.40f, 1.12f, normal, Color.white, 0.095f);
             closeButton = Button("Close", -0.49f, 0.48f, normal, Color.white, 0.09f);
             RebuildLabels();
         }
@@ -245,6 +280,45 @@ namespace PartyQuest
             if (!IsOpen || world == null ||
                 !Physics.Raycast(origin, direction, out var hit, 5f, ~4, QueryTriggerInteraction.Ignore)) return;
             if (hit.collider == closeButton) { Close(); return; }
+            if (snapshotPage)
+            {
+                if (hit.collider == backButton) { snapshotPage = false; lifePage = true; status = ""; confirmHouseReset = false; }
+                else if (hit.collider == resetHouseButton && sandbox != null)
+                {
+                    if (confirmHouseReset) { status = sandbox.ResetHouse(); confirmHouseReset = false; }
+                    else { confirmHouseReset = true; status = "Reset items, doors and people?"; }
+                }
+                else if (hit.collider == saveWorldButton) { confirmHouseReset = false; status = SandboxSnapshot.Save(life, sandbox); }
+                else if (hit.collider == loadWorldButton) { if (SandboxSnapshot.Load()) return; status = "Load failed"; }
+                else return;
+                RebuildPage(); return;
+            }
+            if (lifePage)
+            {
+                if (hit.collider == backButton) lifePage = false;
+                else if (hit.collider == snapshotButton) { lifePage = false; snapshotPage = true; confirmHouseReset = false; status = ""; }
+                else if (hit.collider == nextActorButton && life != null && life.Actors.Count > 0)
+                {
+                    int index = life.Actors.IndexOf(selectedActor);
+                    selectedActor = life.Actors[(index + 1) % life.Actors.Count];
+                }
+                else if (selectedActor != null)
+                {
+                    if (hit.collider == followActorButton) selectedActor.Command(LifeActivity.Follow, menuHead);
+                    else if (hit.collider == seatActorButton) selectedActor.Command(LifeActivity.Seat, menuHead);
+                    else if (hit.collider == kitchenActorButton) selectedActor.Command(LifeActivity.Kitchen, menuHead);
+                    else if (hit.collider == pauseActorButton) selectedActor.Command(LifeActivity.Pause, menuHead);
+                    else if (hit.collider == roamActorButton) selectedActor.Command(LifeActivity.Roam, menuHead);
+                    else if (hit.collider == placeActorButton)
+                    {
+                        var player = Object.FindFirstObjectByType<QuestPlayer>();
+                        if (player != null) selectedActor.PlaceAt(player.transform.position + Vector3.ProjectOnPlane(menuHead.forward, Vector3.up).normalized * 1.3f);
+                    }
+                    else return;
+                }
+                else return;
+                RebuildPage(); return;
+            }
             if (sandboxPage)
             {
                 if (hit.collider == backButton) { sandboxPage = false; status = ""; }
@@ -326,6 +400,7 @@ namespace PartyQuest
                 RebuildPage();
                 return;
             }
+            if (hit.collider == lifeButton) { lifePage = true; RebuildPage(); return; }
             if (hit.collider == sandboxButton) { sandboxPage = true; sandboxPageIndex = 0; status = ""; RebuildPage(); return; }
             if (hit.collider == utilityButton) { utilityPage = true; RebuildPage(); return; }
             if (hit.collider == settingsButton) { settingsPage = true; RebuildPage(); return; }
@@ -360,7 +435,8 @@ namespace PartyQuest
             menuHead = null;
             settingsPage = false;
             calibrationPage = false;
-            sandboxPage = extrasPage = false;
+            sandboxPage = extrasPage = lifePage = snapshotPage = false;
+            life = null; selectedActor = null;
             sandbox = null;
             status = "";
         }

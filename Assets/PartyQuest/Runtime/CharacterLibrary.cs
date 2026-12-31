@@ -37,28 +37,29 @@ namespace PartyQuest
 
         private IEnumerator PlaceRoster()
         {
+            var life = GetComponent<HouseLife>();
+            if (life == null) yield break;
+            while (!life.Ready) yield return null;
             for (int i = 0; i < names.Count; i++)
             {
-                var point = i == 12 ? new Vector3(-0.75f, 0.26f, 4.3f) : RosterPoint(i);
                 try
                 {
                     var rig = Create(names[i], transform, false);
                     if (rig == null) Debug.LogError("PartyQuest: missing character " + names[i]);
                     else
                     {
-                        rig.transform.SetPositionAndRotation(point, Quaternion.identity);
-                        if (i == 3 || i == 12)
-                        {
-                            var walker = rig.gameObject.AddComponent<RosterWalker>();
-                            walker.Initialize(rig, i, i == 12 ? new Vector3(-0.75f, 3.157f, -0.35f) : point + Vector3.back * 0.65f);
-                        }
-                        else rig.Freeze();
+                        Vector3 point = life.SpawnPoint(i);
+                        if (life.Navigation.Available && !life.Navigation.Sample(point, 1.2f, out point))
+                        { Destroy(rig.gameObject); continue; }
+                        var actor = rig.gameObject.AddComponent<HouseActor>();
+                        actor.Initialize(rig, names[i], life, i, point);
                     }
                 }
                 catch (Exception e) { Debug.LogError("PartyQuest: could not place " + names[i] + " " + e); }
                 yield return null;
             }
-            Debug.Log("PartyQuest: backyard roster placement finished.");
+            SandboxSnapshot.RestorePending(life, this);
+            Debug.Log("PartyQuest: living roster placement finished.");
         }
 
         public static Vector3 RosterPoint(int index)
@@ -108,6 +109,11 @@ namespace PartyQuest
         private Transform leftThigh, rightThigh, leftShin, rightShin, hips;
         private Vector3 hipsRestPosition;
         private float crouch;
+        private float seatBlend, carryBlend, speechBlend;
+        private Vector3 gazePoint;
+        private bool hasGaze;
+        private Transform npcCarryTarget, npcGrip;
+        public Transform NpcGrip => npcGrip;
         private CharacterContacts contacts;
         private Transform leftTarget, rightTarget;
         private Vector2 movement;
@@ -116,6 +122,8 @@ namespace PartyQuest
         private Transform headBone;
         public bool RestoredSkin { get; private set; }
         private float phase, lastStride, nextLightUpdate;
+        private float nextNpcPose;
+        private static Camera npcView;
         private Renderer[] litRenderers;
 
         private static string ReadName(BinaryReader reader)
@@ -238,7 +246,7 @@ namespace PartyQuest
                         skin.sharedMesh = mesh; skin.sharedMaterials = materials;
                         skin.bones = rig.bones; skin.rootBone = rig.bones[0];
                         skin.localBounds = mesh.bounds;
-                        skin.updateWhenOffscreen = true;
+                        skin.updateWhenOffscreen = firstPerson;
                         if (firstPerson && head) skin.enabled = false;
                     }
                     rig.Configure();
@@ -458,6 +466,12 @@ namespace PartyQuest
 
         private void Pose(float stride)
         {
+            if (hips != null && !firstPerson)
+            {
+                Vector3 drop = -transform.up * (0.39f * seatBlend * transform.lossyScale.y);
+                hips.localPosition = hipsRestPosition + (hips.parent != null
+                    ? hips.parent.InverseTransformVector(drop) : Vector3.zero);
+            }
             if (hips != null && firstPerson)
             {
                 // Shorten the leg projection while keeping the avatar's proportions.
@@ -496,6 +510,19 @@ namespace PartyQuest
             Arm(true, leftCollar, leftArm, leftForearm, leftHand, tracked ? leftTarget : null, leftHandBasis, leftForeDorsal, leftUpperDorsal);
             Arm(false, rightCollar, rightArm, rightForearm, rightHand, tracked ? rightTarget : null, rightHandBasis, rightForeDorsal, rightUpperDorsal);
             PoseFingers();
+            if (!firstPerson && seatBlend > 0f)
+            {
+                float bend = 78f * seatBlend;
+                if (leftThigh != null) leftThigh.rotation = Quaternion.AngleAxis(-bend, transform.right) * leftThigh.rotation;
+                if (rightThigh != null) rightThigh.rotation = Quaternion.AngleAxis(-bend, transform.right) * rightThigh.rotation;
+                if (leftShin != null) leftShin.rotation = Quaternion.AngleAxis(88f * seatBlend, transform.right) * leftShin.rotation;
+                if (rightShin != null) rightShin.rotation = Quaternion.AngleAxis(88f * seatBlend, transform.right) * rightShin.rotation;
+            }
+            if (!firstPerson && ambient && carryBlend < 0.01f)
+            {
+                if (leftArm != null) leftArm.rotation = Quaternion.AngleAxis(-stride * 0.65f, transform.right) * leftArm.rotation;
+                if (rightArm != null) rightArm.rotation = Quaternion.AngleAxis(stride * 0.65f, transform.right) * rightArm.rotation;
+            }
             if (firstPerson && crouch > 0f)
             {
                 float bend = 65f * crouch;
@@ -517,6 +544,34 @@ namespace PartyQuest
             ambientPhase = clock;
         }
 
+        public void SetNpcPose(float seated, float walking, float clock, bool look, Vector3 lookAt, float carry, float speaking)
+        {
+            if (firstPerson) return;
+            seatBlend = Mathf.Clamp01(seated);
+            hasGaze = look; gazePoint = lookAt;
+            carryBlend = Mathf.Clamp01(carry); speechBlend = Mathf.Clamp01(speaking);
+            SetAmbientMotion(walking, clock);
+            if (rightHand != null && npcGrip == null)
+            {
+                npcGrip = new GameObject("NPC grip").transform;
+                npcGrip.SetParent(rightHand, false);
+                npcGrip.localRotation = rightHandBasis;
+                npcGrip.localPosition = rightHand.InverseTransformPoint(
+                    rightHand.position + (rightHand.rotation * rightHandBasis) * Vector3.forward * 0.07f);
+                npcCarryTarget = new GameObject("NPC hand target").transform;
+                npcCarryTarget.SetParent(transform, false);
+            }
+            if (npcCarryTarget != null)
+            {
+                npcCarryTarget.localPosition = Vector3.Lerp(new Vector3(0.24f, 0.92f, 0.12f),
+                    new Vector3(0.22f, 1.18f, 0.34f), carryBlend);
+                npcCarryTarget.localRotation = Quaternion.Euler(-12f, 0f, 0f);
+            }
+            tracked = carryBlend > 0.01f;
+            rightTarget = tracked ? npcCarryTarget : null;
+            leftTarget = null;
+        }
+
         public void Stand() => Pose(0);
 
         public void RefreshTrackedPose()
@@ -528,11 +583,26 @@ namespace PartyQuest
         {
             if (ambient && !firstPerson)
             {
+                if (npcView == null) npcView = Camera.main;
+                float distance = npcView != null ? (npcView.transform.position - transform.position).sqrMagnitude : 0f;
+                float interval = distance > 144f ? 0.12f : distance > 36f ? 0.055f : 0.028f;
+                if (Time.time < nextNpcPose) return;
+                nextNpcPose = Time.time + interval;
                 Pose(Mathf.Sin(ambientPhase * 7f) * 17f * ambientMotion);
                 ResetBone(headBone);
                 if (headBone != null)
-                    headBone.rotation = Quaternion.AngleAxis(Mathf.Sin(ambientPhase * 0.8f) * 8f,
-                        transform.up) * headBone.rotation;
+                {
+                    Quaternion turn = Quaternion.AngleAxis(Mathf.Sin(ambientPhase * 0.8f) * 8f, transform.up);
+                    if (hasGaze)
+                    {
+                        Vector3 direction = gazePoint - headBone.position;
+                        if (direction.sqrMagnitude > 0.01f)
+                            turn = Quaternion.RotateTowards(Quaternion.identity,
+                                Quaternion.FromToRotation(transform.forward, direction.normalized), 58f);
+                    }
+                    headBone.rotation = turn * Quaternion.AngleAxis(
+                        Mathf.Sin(ambientPhase * 4f) * 2f * speechBlend, transform.right) * headBone.rotation;
+                }
                 if (chest != null)
                     chest.rotation = Quaternion.AngleAxis(Mathf.Sin(ambientPhase * 1.7f) * 1.2f,
                         transform.right) * chest.rotation;

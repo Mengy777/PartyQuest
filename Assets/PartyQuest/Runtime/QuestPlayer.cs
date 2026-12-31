@@ -36,6 +36,7 @@ namespace PartyQuest
         private ComfortVignette vignette;
         private float snapPulse;
         private CharacterRig avatar;
+        private UnityEngine.AI.NavMeshObstacle avoidance;
 
         private void Awake()
         {
@@ -46,8 +47,13 @@ namespace PartyQuest
             motor.radius = 0.22f;
             motor.center = new Vector3(0, 0.85f, 0);
             motor.stepOffset = StepHeight;
+            avoidance = gameObject.AddComponent<UnityEngine.AI.NavMeshObstacle>();
+            avoidance.shape = UnityEngine.AI.NavMeshObstacleShape.Capsule;
+            avoidance.center = motor.center; avoidance.radius = motor.radius;
+            avoidance.height = motor.height; avoidance.carving = false;
 
             head = new GameObject("Head").transform;
+            head.gameObject.tag = "MainCamera";
             head.SetParent(transform, false);
             head.localPosition = new Vector3(0, 1.65f, 0);
             var camera = head.gameObject.AddComponent<Camera>();
@@ -316,6 +322,7 @@ namespace PartyQuest
             virtualLift = next;
             motor.height = height;
             motor.center = Vector3.up * (height * 0.5f);
+            if (avoidance != null) { avoidance.center = motor.center; avoidance.height = height; }
         }
 
         public void ResetVirtualHeight() { virtualLift = 0f; }

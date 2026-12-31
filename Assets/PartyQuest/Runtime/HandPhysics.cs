@@ -161,6 +161,7 @@ namespace PartyQuest
             leftHand = name == "LeftHand";
             palm.center = new Vector3(0, 0, 0.017f);
             palm.size = new Vector3(0.080f, 0.033f, 0.075f);
+            palm.contactOffset = 0.004f;
             float side = leftHand ? -1f : 1f;
             fingerStarts[0] = new Vector3(-side * 0.027f, 0, 0.048f);
             fingerStarts[1] = new Vector3(-side * 0.009f, 0, 0.052f);
@@ -177,6 +178,7 @@ namespace PartyQuest
                     fingerParts[k] = part.transform;
                     var capsule = part.AddComponent<CapsuleCollider>();
                     capsule.direction = 2;
+                    capsule.contactOffset = 0.0025f;
                     capsule.radius = f == 4 ? 0.009f : f == 3 ? 0.0065f : 0.008f;
                     float length = fingerLengths[f] * (j == 0 ? 0.44f : j == 1 ? 0.33f : 0.23f);
                     capsule.height = Mathf.Max(2f * capsule.radius, length + capsule.radius);
@@ -191,7 +193,9 @@ namespace PartyQuest
             body.useGravity = false; body.isKinematic = true;
             body.mass = 0.35f;
             body.maxAngularVelocity = 35f;
-            body.maxDepenetrationVelocity = 2.5f;
+            body.maxDepenetrationVelocity = 1.8f;
+            body.solverIterations = 12;
+            body.solverVelocityIterations = 4;
             body.interpolation = RigidbodyInterpolation.Interpolate;
             body.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
             body.constraints = RigidbodyConstraints.None;
