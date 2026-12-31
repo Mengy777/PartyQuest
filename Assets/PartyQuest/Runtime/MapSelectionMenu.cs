@@ -17,6 +17,12 @@ namespace PartyQuest
         private HouseWorld world;
         private Transform menuHead;
         private bool settingsPage, utilityPage, calibrationPage, calibrateLeft = true, calibrateRotation;
+        private bool sandboxPage, extrasPage, charactersPage;
+        private int sandboxPageIndex;
+        private SandboxController sandbox;
+        private Collider sandboxButton, extrasButton, categoryButton, previousButton, nextButton;
+        private Collider clearSpawnedButton, floatButton, pauseButton, heightButton, hapticsButton, resetItemsButton;
+        private readonly Collider[] spawnButtons = new Collider[3];
         private int calibrationAxis;
         private Collider utilityButton, saveButton, loadButton, effectsButton, ambienceButton;
         private Collider calibrationButton, sideButton, modeButton, axisButton, minusButton, plusButton, defaultsButton;
@@ -33,7 +39,9 @@ namespace PartyQuest
             if (IsOpen || currentWorld == null) return;
             world = currentWorld;
             menuHead = head;
-            settingsPage = utilityPage = calibrationPage = false;
+            settingsPage = utilityPage = calibrationPage = sandboxPage = extrasPage = false;
+            sandbox = Object.FindFirstObjectByType<SandboxController>();
+            if (sandbox != null) sandbox.Prepare(head);
             status = "";
             Build(head, world.ActiveVariant, world.WinterAvailable);
         }
@@ -68,6 +76,40 @@ namespace PartyQuest
             var accent = CreateMaterial(new Color(0.15f, 0.70f, 0.61f));
             textMaterial = CreateMaterial(Color.white, true);
             Box("Panel", Vector3.zero, new Vector3(1.38f, 1.08f, 0.035f), panel);
+            if (sandboxPage)
+            {
+                Label("Sandbox catalog", new Vector3(0, 0.425f, -0.023f), 1.10f, 0.065f, Color.white);
+                categoryButton = Button(charactersPage ? "Characters" : "Objects", 0.30f, 1.12f, selected, Color.white, 0.10f);
+                int total = sandbox != null ? sandbox.Count(charactersPage) : 0;
+                int pages = Mathf.Max(1, (total + 2) / 3);
+                sandboxPageIndex = Mathf.Clamp(sandboxPageIndex, 0, pages - 1);
+                for (int i = 0; i < 3; i++)
+                {
+                    int index = sandboxPageIndex * 3 + i;
+                    spawnButtons[i] = index < total ? Button("Spawn " + sandbox.NameAt(charactersPage, index),
+                        0.16f - i * 0.12f, 1.12f, normal, Color.white, 0.10f) : null;
+                }
+                previousButton = Button("Previous", -0.22f, 0.52f, normal, Color.white, 0.09f, -0.29f);
+                nextButton = Button("Next", -0.22f, 0.52f, normal, Color.white, 0.09f, 0.29f);
+                Label((sandboxPageIndex + 1) + " / " + pages + "   " + status,
+                    new Vector3(0, -0.32f, -0.024f), 1.10f, 0.038f, Color.white);
+                backButton = Button("Back", -0.44f, 0.48f, normal, Color.white, 0.095f, -0.29f);
+                extrasButton = Button("Tools", -0.44f, 0.48f, normal, Color.white, 0.095f, 0.29f);
+                RebuildLabels(); return;
+            }
+            if (extrasPage)
+            {
+                Label("Sandbox tools", new Vector3(0, 0.425f, -0.023f), 1.10f, 0.065f, Color.white);
+                floatButton = Button("Float items: " + (SandboxController.FloatItems ? "On" : "Off"), 0.28f, 1.12f, normal, Color.white, 0.10f);
+                pauseButton = Button("Pause spawned actors: " + (sandbox != null && sandbox.ActorsPaused ? "On" : "Off"), 0.16f, 1.12f, normal, Color.white, 0.10f);
+                clearSpawnedButton = Button("Remove spawned", 0.04f, 1.12f, normal, Color.white, 0.10f);
+                resetItemsButton = Button("Reset loose items", -0.08f, 1.12f, normal, Color.white, 0.10f);
+                heightButton = Button("Reset virtual height", -0.20f, 1.12f, normal, Color.white, 0.10f);
+                hapticsButton = Button("Haptics: " + (SandboxController.Haptics ? "On" : "Off"), -0.32f, 1.12f, normal, Color.white, 0.10f);
+                backButton = Button("Back", -0.44f, 0.48f, normal, Color.white, 0.095f, -0.29f);
+                closeButton = Button("Close", -0.44f, 0.48f, normal, Color.white, 0.095f, 0.29f);
+                RebuildLabels(); return;
+            }
             if (utilityPage)
             {
                 Label("Save and audio", new Vector3(0, 0.425f, -0.023f), 1.10f, 0.065f, Color.white);
@@ -121,14 +163,15 @@ namespace PartyQuest
             }
             Label("Map selection", new Vector3(0, 0.345f, -0.023f), 1.10f, 0.071f, Color.white);
             Box("Divider", new Vector3(0, 0.255f, -0.025f), new Vector3(1.12f, 0.006f, 0.005f), accent);
-            baseButton = Button("Base map", 0.115f, 1.12f, active == MapVariant.Base ? selected : normal, Color.white);
-            winterButton = Button("Winter DLC", -0.085f, 1.12f,
+            baseButton = Button("Base map", 0.145f, 1.12f, active == MapVariant.Base ? selected : normal, Color.white);
+            winterButton = Button("Winter DLC", 0.025f, 1.12f,
                 !winterAvailable ? disabled : active == MapVariant.Winter ? selected : normal,
                 winterAvailable ? Color.white : new Color(0.70f, 0.75f, 0.80f));
-            settingsButton = Button("Comfort and items", -0.235f, 1.12f, normal, Color.white, 0.095f);
-            utilityButton = Button("Save and audio", -0.345f, 1.12f, normal, Color.white, 0.095f);
+            sandboxButton = Button("Sandbox mods", -0.095f, 1.12f, selected, Color.white, 0.095f);
+            settingsButton = Button("Comfort and items", -0.205f, 1.12f, normal, Color.white, 0.095f);
+            utilityButton = Button("Save and audio", -0.315f, 1.12f, normal, Color.white, 0.095f);
             Label(winterAvailable ? "Select with trigger" : "Winter content not installed",
-                new Vector3(0, -0.415f, -0.024f), 1.12f, 0.038f, new Color(0.72f, 0.80f, 0.85f));
+                new Vector3(0, -0.405f, -0.024f), 1.12f, 0.038f, new Color(0.72f, 0.80f, 0.85f));
             closeButton = Button("Close", -0.49f, 0.48f, normal, Color.white, 0.09f);
             RebuildLabels();
         }
@@ -202,6 +245,37 @@ namespace PartyQuest
             if (!IsOpen || world == null ||
                 !Physics.Raycast(origin, direction, out var hit, 5f, ~4, QueryTriggerInteraction.Ignore)) return;
             if (hit.collider == closeButton) { Close(); return; }
+            if (sandboxPage)
+            {
+                if (hit.collider == backButton) { sandboxPage = false; status = ""; }
+                else if (hit.collider == extrasButton) { sandboxPage = false; extrasPage = true; status = ""; }
+                else if (hit.collider == categoryButton) { charactersPage = !charactersPage; sandboxPageIndex = 0; status = ""; }
+                else if (hit.collider == previousButton) sandboxPageIndex--;
+                else if (hit.collider == nextButton) sandboxPageIndex++;
+                else
+                {
+                    int slot = System.Array.IndexOf(spawnButtons, hit.collider);
+                    if (slot < 0 || sandbox == null) return;
+                    status = sandbox.Spawn(charactersPage, sandboxPageIndex * 3 + slot);
+                }
+                RebuildPage(); return;
+            }
+            if (extrasPage)
+            {
+                if (hit.collider == backButton) { extrasPage = false; sandboxPage = true; }
+                else if (hit.collider == floatButton) SandboxController.ToggleFloat();
+                else if (hit.collider == pauseButton && sandbox != null) sandbox.ToggleActors();
+                else if (hit.collider == clearSpawnedButton && sandbox != null) sandbox.ClearSpawned();
+                else if (hit.collider == resetItemsButton) InteractionQueries.ResetLooseItems();
+                else if (hit.collider == heightButton)
+                {
+                    var player = Object.FindFirstObjectByType<QuestPlayer>();
+                    if (player != null) player.ResetVirtualHeight();
+                }
+                else if (hit.collider == hapticsButton) SandboxController.ToggleHaptics();
+                else return;
+                RebuildPage(); return;
+            }
             if (utilityPage)
             {
                 if (hit.collider == backButton) { utilityPage = false; status = ""; }
@@ -252,6 +326,7 @@ namespace PartyQuest
                 RebuildPage();
                 return;
             }
+            if (hit.collider == sandboxButton) { sandboxPage = true; sandboxPageIndex = 0; status = ""; RebuildPage(); return; }
             if (hit.collider == utilityButton) { utilityPage = true; RebuildPage(); return; }
             if (hit.collider == settingsButton) { settingsPage = true; RebuildPage(); return; }
             if (hit.collider == baseButton) Choose(MapVariant.Base);
@@ -285,6 +360,8 @@ namespace PartyQuest
             menuHead = null;
             settingsPage = false;
             calibrationPage = false;
+            sandboxPage = extrasPage = false;
+            sandbox = null;
             status = "";
         }
 

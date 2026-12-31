@@ -29,6 +29,23 @@ namespace PartyQuest
             return true;
         }
 
+        public static bool ActivateNear(Vector3 point)
+        {
+            int count = Physics.OverlapSphereNonAlloc(point, 0.10f, Nearby, ~4, QueryTriggerInteraction.Ignore);
+            WorldControl best = null;
+            float distance = float.MaxValue;
+            for (int i = 0; i < count; i++)
+            {
+                var control = Nearby[i].GetComponentInParent<WorldControl>();
+                if (control == null) continue;
+                float d = (Nearby[i].ClosestPoint(point) - point).sqrMagnitude;
+                if (d < distance) { distance = d; best = control; }
+            }
+            if (best == null) return false;
+            best.Toggle();
+            return true;
+        }
+
         public static Grabbable ItemAt(Vector3 origin, Vector3 direction)
         {
             return Raycast(origin, direction, out var hit) ? hit.collider.GetComponentInParent<Grabbable>() : null;

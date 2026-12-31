@@ -125,6 +125,8 @@ namespace PartyQuest
         private bool sliding;
         private Vector3 closedPosition, slideOffset;
         private float slideAmount;
+        private bool automatic;
+        private float velocity, manualTime;
         public void SetDirection(float value) { direction = Mathf.Sign(value); }
         public void SetClosedRotation(float value)
         {
@@ -155,20 +157,66 @@ namespace PartyQuest
         public void Toggle()
         {
             open = !open;
+            automatic = true;
+            velocity = 0f;
             WorldAudio.Play(WorldAudio.Effect.Door, transform.position, 0.65f);
         }
+        public void Push(Vector3 point, Vector3 displacement)
+        {
+            if (displacement.sqrMagnitude < 0.000001f) return;
+            automatic = false;
+            manualTime = Time.time + 0.12f;
+            if (sliding)
+            {
+                Vector3 axis = transform.parent != null ? transform.parent.TransformVector(slideOffset) : slideOffset;
+                float step = Vector3.Dot(displacement, axis) / Mathf.Max(0.0001f, axis.sqrMagnitude);
+                slideAmount = Mathf.Clamp01(slideAmount + step);
+                velocity = Mathf.Clamp(step / Mathf.Max(Time.deltaTime, 0.01f), -2f, 2f);
+            }
+            else
+            {
+                Vector3 a = Vector3.ProjectOnPlane(point - transform.position, transform.up);
+                Vector3 b = Vector3.ProjectOnPlane(point + displacement - transform.position, transform.up);
+                if (a.sqrMagnitude < 0.015f || b.sqrMagnitude < 0.015f) return;
+                float step = Mathf.Clamp(Vector3.SignedAngle(a, b, transform.up) * direction, -12f, 12f);
+                angle = Mathf.Clamp(angle * direction + step, 0f, 95f) * direction;
+                velocity = Mathf.Clamp(step / Mathf.Max(Time.deltaTime, 0.01f), -180f, 180f);
+            }
+            open = sliding ? slideAmount > 0.5f : angle * direction > 47.5f;
+            ApplyPose();
+        }
+
+        private void ApplyPose()
+        {
+            if (sliding) transform.localPosition = closedPosition + slideOffset * slideAmount;
+            else transform.localRotation = Quaternion.Euler(0, closedRotation + angle, 0);
+        }
+
         private void Update() => Advance(Time.deltaTime);
 
         public void Advance(float deltaTime)
         {
-            if (sliding)
+            if (automatic)
             {
-                slideAmount = Mathf.MoveTowards(slideAmount, open ? 1f : 0f, deltaTime * 1.5f);
-                transform.localPosition = closedPosition + slideOffset * slideAmount;
-                return;
+                if (sliding)
+                {
+                    slideAmount = Mathf.MoveTowards(slideAmount, open ? 1f : 0f, deltaTime * 1.5f);
+                    if (Mathf.Approximately(slideAmount, open ? 1f : 0f)) automatic = false;
+                }
+                else
+                {
+                    angle = Mathf.MoveTowards(angle, open ? 95f * direction : 0f, 120f * deltaTime);
+                    if (Mathf.Approximately(angle, open ? 95f * direction : 0f)) automatic = false;
+                }
             }
-            angle = Mathf.MoveTowards(angle, open ? 95f * direction : 0f, 120f * deltaTime);
-            transform.localRotation = Quaternion.Euler(0, closedRotation + angle, 0);
+            else if (Time.time > manualTime && Mathf.Abs(velocity) > 0.01f)
+            {
+                if (sliding) slideAmount = Mathf.Clamp01(slideAmount + velocity * deltaTime);
+                else angle = Mathf.Clamp(angle * direction + velocity * deltaTime, 0f, 95f) * direction;
+                velocity *= Mathf.Exp(-12f * deltaTime);
+                open = sliding ? slideAmount > 0.5f : angle * direction > 47.5f;
+            }
+            ApplyPose();
         }
     }
 
@@ -274,7 +322,6 @@ namespace PartyQuest
             }
             IgnoreHand(hand, true);
             hand.SetLoaded(true);
-            hand.PlayContact(0.35f);
             WorldAudio.Play(WorldAudio.Effect.Grab, transform.position, 0.5f);
             return true;
         }
@@ -440,8 +487,26 @@ namespace PartyQuest
             }
             gameObject.layer = originalLayer;
             body.isKinematic = false;
+            body.useGravity = !SandboxController.FloatItems;
             body.linearVelocity = Vector3.ClampMagnitude(velocity, 6f);
             WorldAudio.Play(WorldAudio.Effect.Grab, transform.position, 0.35f);
+        }
+
+        public void PrepareSpawn()
+        {
+            Initialize();
+            homeParent = null;
+            homePosition = transform.position;
+            homeRotation = transform.rotation;
+            body.isKinematic = false;
+            body.useGravity = !SandboxController.FloatItems;
+            body.linearVelocity = Vector3.zero;
+            body.angularVelocity = Vector3.zero;
+        }
+
+        public void ApplyGravitySetting()
+        {
+            if (body != null && !body.isKinematic && !held) body.useGravity = !SandboxController.FloatItems;
         }
 
         public bool ResetToHome()

@@ -331,6 +331,15 @@ namespace PartyQuest
                     ConfigureSlider(root.transform, slideRight, glassRight, frame.center.x + frame.size.x * 0.25f,
                         frame.center.z + 0.03f, Vector3.left * 1.1f);
                 }
+                if (Application.isPlaying)
+                {
+                    var fire = new GameObject("Fireplace flame");
+                    fire.transform.SetParent(root.transform, false);
+                    fire.AddComponent<FireVisual>().Initialize(new Vector3(-7.42f, 0.43f, -3.89f), 0.86f, 0.57f, 90f);
+                    var pit = new GameObject("Fire pit flame");
+                    pit.transform.SetParent(root.transform, false);
+                    pit.AddComponent<FireVisual>().Initialize(new Vector3(-8.39f, 0.38f, -11.79f), 0.65f, 0.40f, 0f);
+                }
                 AttachPickupSurfaces(pickupAttachments, pickupRoots);
                 AttachDrawerContents(root.transform, drawerProps);
                 if (combineStatic)

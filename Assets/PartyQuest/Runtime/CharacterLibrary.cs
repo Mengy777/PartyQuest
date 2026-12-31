@@ -24,6 +24,8 @@ namespace PartyQuest
             if (placeRoster) StartCoroutine(PlaceRoster());
         }
 
+        public IReadOnlyList<string> Names => names;
+
         public CharacterRig Create(string name, Transform parent, bool firstPerson)
         {
             if (appearance == null) return null;
@@ -103,7 +105,10 @@ namespace PartyQuest
             public bool left;
             public int finger, joint;
         }
-        private Transform leftThigh, rightThigh, leftShin, rightShin;
+        private Transform leftThigh, rightThigh, leftShin, rightShin, hips;
+        private Vector3 hipsRestPosition;
+        private float crouch;
+        private CharacterContacts contacts;
         private Transform leftTarget, rightTarget;
         private Vector2 movement;
         private bool firstPerson, tracked, ambient;
@@ -270,11 +275,27 @@ namespace PartyQuest
             leftCollar = Bone("lCollar"); rightCollar = Bone("rCollar");
             abdomen = Bone("abdomen2"); chest = Bone("chest");
             headBone = Bone("head", "Head");
+            hips = Bone("hip", "hips", "Hips");
+            if (hips != null) hipsRestPosition = hips.localPosition;
             for (int i = 0; i < bones.Length; i++) boneIndices[bones[i]] = i;
             if (leftCollar != null) leftCollarPosition = leftCollar.localPosition;
             if (rightCollar != null) rightCollarPosition = rightCollar.localPosition;
             ConfigureHand(true, leftHand, leftForearm, leftArm, out leftHandBasis, out leftForeDorsal, out leftUpperDorsal);
             ConfigureHand(false, rightHand, rightForearm, rightArm, out rightHandBasis, out rightForeDorsal, out rightUpperDorsal);
+            if (!firstPerson && Application.isPlaying)
+            {
+                contacts = gameObject.AddComponent<CharacterContacts>();
+                contacts.Link(chest, hips, 0.15f);
+                contacts.Link(headBone, headBone, 0.105f, Vector3.up * 0.12f);
+                contacts.Link(leftArm, leftForearm, 0.060f);
+                contacts.Link(leftForearm, leftHand, 0.047f);
+                contacts.Link(rightArm, rightForearm, 0.060f);
+                contacts.Link(rightForearm, rightHand, 0.047f);
+                contacts.Link(leftThigh, leftShin, 0.085f);
+                contacts.Link(rightThigh, rightShin, 0.085f);
+                contacts.Link(leftShin, Bone("lFoot", "LeftFoot"), 0.063f);
+                contacts.Link(rightShin, Bone("rFoot", "RightFoot"), 0.063f);
+            }
         }
 
         private void ConfigureHand(bool left, Transform hand, Transform fore, Transform upper,
@@ -316,6 +337,8 @@ namespace PartyQuest
                 }
             }
         }
+
+        public void SetCrouch(float value) => crouch = Mathf.Clamp01(value);
 
         public void SetMotion(Vector2 input, Transform left, Transform right, bool useTracking)
         {
@@ -435,6 +458,14 @@ namespace PartyQuest
 
         private void Pose(float stride)
         {
+            if (hips != null && firstPerson)
+            {
+                // Shorten the leg projection while keeping the avatar's proportions.
+                float bend = Mathf.Lerp(0f, 65f, crouch) * Mathf.Deg2Rad;
+                hips.localPosition = hipsRestPosition + (hips.parent != null
+                    ? hips.parent.InverseTransformVector(-transform.up * (0.78f * (1f - Mathf.Cos(bend)) * transform.lossyScale.y))
+                    : Vector3.zero);
+            }
             ResetBone(abdomen); ResetBone(chest);
             ResetBone(leftCollar); ResetBone(rightCollar);
             if (leftCollar != null) leftCollar.localPosition = leftCollarPosition;
@@ -465,6 +496,14 @@ namespace PartyQuest
             Arm(true, leftCollar, leftArm, leftForearm, leftHand, tracked ? leftTarget : null, leftHandBasis, leftForeDorsal, leftUpperDorsal);
             Arm(false, rightCollar, rightArm, rightForearm, rightHand, tracked ? rightTarget : null, rightHandBasis, rightForeDorsal, rightUpperDorsal);
             PoseFingers();
+            if (firstPerson && crouch > 0f)
+            {
+                float bend = 65f * crouch;
+                if (leftThigh != null) leftThigh.rotation = Quaternion.AngleAxis(-bend, transform.right) * leftThigh.rotation;
+                if (rightThigh != null) rightThigh.rotation = Quaternion.AngleAxis(-bend, transform.right) * rightThigh.rotation;
+                if (leftShin != null) leftShin.rotation = Quaternion.AngleAxis(bend * 1.8f, transform.right) * leftShin.rotation;
+                if (rightShin != null) rightShin.rotation = Quaternion.AngleAxis(bend * 1.8f, transform.right) * rightShin.rotation;
+            }
             if (leftThigh != null) leftThigh.rotation = Quaternion.AngleAxis(stride, transform.right) * leftThigh.rotation;
             if (rightThigh != null) rightThigh.rotation = Quaternion.AngleAxis(-stride, transform.right) * rightThigh.rotation;
             if (leftShin != null) leftShin.rotation = Quaternion.AngleAxis(-Mathf.Max(0, -stride) * 0.6f, transform.right) * leftShin.rotation;
@@ -518,6 +557,7 @@ namespace PartyQuest
         public void Freeze()
         {
             Pose(0);
+            if (contacts != null) contacts.Freeze();
             foreach (var skin in GetComponentsInChildren<SkinnedMeshRenderer>(true))
             {
                 var baked = new Mesh { name = skin.name + " static" };

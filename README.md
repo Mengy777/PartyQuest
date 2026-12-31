@@ -7,6 +7,7 @@
 Планы развития описаны в [ROADMAP.md](ROADMAP.md). Изменения мира и ограничения описаны в [WorldUpdate.md](docs/WorldUpdate.md).
 Изменения карты и результаты проверок описаны в [docs/MapFidelity.md](docs/MapFidelity.md).
 Архитектура рук, аудит и статус 100 требований находятся в [docs/VRHands.md](docs/VRHands.md).
+Управление песочницей и её инструменты описаны в [docs/Sandbox.md](docs/Sandbox.md).
 
 ## Окружение
 

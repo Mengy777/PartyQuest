@@ -8,10 +8,10 @@ namespace PartyQuest
         private void OnCollisionEnter(Collision collision)
         {
             float speed = collision.relativeVelocity.magnitude;
-            if (speed < 0.55f || Time.time < next) return;
-            next = Time.time + 0.10f;
+            if (collision.contactCount == 0 || speed < 1.15f || Time.time < next) return;
+            next = Time.time + 0.35f;
             WorldAudio.Play(WorldAudio.Effect.Impact, collision.GetContact(0).point,
-                Mathf.Clamp01(speed * 0.15f));
+                Mathf.Clamp01((speed - 0.8f) * 0.12f));
         }
     }
 }

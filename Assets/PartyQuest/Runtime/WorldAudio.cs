@@ -13,6 +13,8 @@ namespace PartyQuest
         private Camera listener;
         private AudioClip wind;
         private int voice;
+        private readonly float[] nextEffect = new float[6];
+        private Vector3 lastStep;
         private float nextStep, nextGround;
         private Effect step = Effect.WoodStep;
 
@@ -43,11 +45,28 @@ namespace PartyQuest
         public static void Play(Effect effect, Vector3 position, float strength = 1f)
         {
             if (instance == null || instance.voices.Length == 0) return;
-            var audio = instance.voices[instance.voice++ % instance.voices.Length];
-            if (instance.voice >= 100000) instance.voice = 0;
+            int index = (int)effect;
+            float now = Time.time;
+            float volume = Mathf.Clamp01(strength) * ComfortSettings.EffectsVolume;
+            if (volume < 0.015f || now < instance.nextEffect[index]) return;
+            // One quiet voice per event. Never stack one-shots on an occupied source.
+            AudioSource audio = null;
+            for (int i = 0; i < instance.voices.Length; i++)
+            {
+                int slot = (instance.voice + i) % instance.voices.Length;
+                if (instance.voices[slot].isPlaying) continue;
+                audio = instance.voices[slot];
+                instance.voice = (slot + 1) % instance.voices.Length;
+                break;
+            }
+            if (audio == null) return;
+            instance.nextEffect[index] = now + (effect == Effect.Impact ? 0.18f :
+                effect == Effect.Grab ? 0.14f : effect == Effect.Door ? 0.22f : 0.30f);
             audio.transform.position = position;
-            audio.pitch = Random.Range(0.94f, 1.06f);
-            audio.PlayOneShot(instance.clips[(int)effect], Mathf.Clamp01(strength) * ComfortSettings.EffectsVolume);
+            audio.pitch = Random.Range(0.97f, 1.03f);
+            audio.volume = volume * 0.48f;
+            audio.clip = instance.clips[index];
+            audio.Play();
         }
 
         public static void Step(Vector3 feet, float speed)
@@ -65,7 +84,9 @@ namespace PartyQuest
                         ? Effect.TileStep : Effect.WoodStep;
                 }
             }
-            Play(instance.step, feet, Mathf.Clamp01(speed * 0.45f));
+            if ((feet - instance.lastStep).sqrMagnitude < 0.025f) return;
+            instance.lastStep = feet;
+            Play(instance.step, feet, Mathf.Clamp01(speed * 0.35f));
             instance.nextStep = Time.time + Mathf.Lerp(0.65f, 0.36f, Mathf.Clamp01(speed / 2.2f));
         }
 
@@ -101,7 +122,8 @@ namespace PartyQuest
                 float t = i / (float)rate;
                 float env = Mathf.Min(1f, i / 70f) * Mathf.Exp(-t * (effect == Effect.Door ? 12f : 35f));
                 float oscillation = Mathf.Sin(2f * Mathf.PI * (tone * t - 80f * t * t));
-                samples[i] = env * (low * 0.8f + oscillation * 0.22f);
+                // Soft, filtered impacts avoid a pitched beep on every step.
+                samples[i] = env * (low * 0.65f + oscillation * (effect == Effect.Door ? 0.035f : 0.012f));
             }
             var clip = AudioClip.Create("PartyQuest " + effect, samples.Length, 1, rate, false);
             clip.SetData(samples, 0);

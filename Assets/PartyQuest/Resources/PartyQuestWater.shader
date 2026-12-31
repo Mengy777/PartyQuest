@@ -52,6 +52,8 @@ Shader "PartyQuest/Water"
                     float3 reflected = texCUBElod(_ReflectionProbe, float4(reflect(-view, n), 1)).rgb * 0.16;
                     color = lerp(color, min(reflected, 0.5), fresnel);
                 }
+                float caustic = pow(saturate(1 - abs(a.x + b.y) * 2.8), 5);
+                color += float3(0.025, 0.12, 0.13) * caustic;
                 return float4(color, lerp(0.52, 0.94, fresnel));
             }
             ENDCG

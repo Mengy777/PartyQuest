@@ -28,6 +28,21 @@ float PQRoomExposure(float3 p)
     return lerp(1, tex3D(_PQZones, saturate(uv)).r, inside);
 }
 
+// Local fire illumination is bounded in world space and shared by moving surfaces.
+float3 PQFireGlow(float3 p, float3 n)
+{
+    float3 a = float3(-7.42, 0.75, -3.89) - p;
+    float3 b = float3(-8.39, 0.48, -11.79) - p;
+    float da = dot(a, a), db = dot(b, b);
+    if (da > 14.44 && db > 9) return 0;
+    float wa = (1 - smoothstep(0.3, 3.8, sqrt(da))) / (1 + da * 2);
+    float wb = (1 - smoothstep(0.3, 3.0, sqrt(db))) / (1 + db * 2);
+    float flicker = 0.94 + 0.035 * sin(_Time.y * 5.1) + 0.025 * sin(_Time.y * 8.3);
+    float facingA = 0.42 + 0.58 * saturate(dot(n, a * rsqrt(max(da, 0.0001))));
+    float facingB = 0.42 + 0.58 * saturate(dot(n, b * rsqrt(max(db, 0.0001))));
+    return float3(1, 0.33, 0.085) * (wa * facingA + wb * facingB * 0.75) * flicker;
+}
+
 float3 PQLimitHighlights(float3 color)
 {
     float peak = max(color.r, max(color.g, color.b));

@@ -25,6 +25,9 @@ namespace PartyQuest
         private float verticalSpeed;
         private float desktopPitch;
         private float originHeight = 1.65f;
+        private float virtualLift, physicalEyeHeight = 1.65f;
+        private readonly Collider[] heightHits = new Collider[24];
+        public float VirtualLift => virtualLift;
         private bool snapReady = true;
         private Vector3 spawnPosition;
         private Quaternion spawnRotation;
@@ -72,6 +75,7 @@ namespace PartyQuest
             turn = Action("Turn", "<XRController>{RightHand}/primary2DAxis");
             teleport = Action("Teleport", "<XRController>{RightHand}/primaryButton", InputActionType.Button);
             mapMenuAction = Action("Map selection", "<XRController>{LeftHand}/secondaryButton", InputActionType.Button);
+            gameObject.AddComponent<SandboxController>();
             left = new Hand(this, "LeftHand");
             right = new Hand(this, "RightHand");
             var library = FindFirstObjectByType<CharacterLibrary>();
@@ -117,14 +121,19 @@ namespace PartyQuest
                 position = devicePosition;
             // Some runtimes report a zero pose briefly while tracking starts.
             // Preserve the last valid eye position during that interval.
-            if (position.sqrMagnitude > 0.0001f && position.y + originHeight > 0.75f)
-                head.localPosition = position + Vector3.up * originHeight;
+            if (position.sqrMagnitude > 0.0001f && position.y + originHeight > 0.35f)
+            {
+                physicalEyeHeight = position.y + originHeight;
+                virtualLift = Mathf.Clamp(virtualLift, Mathf.Max(-0.95f, 0.70f - physicalEyeHeight),
+                    Mathf.Min(0.95f, Mathf.Max(0f, 1.90f - physicalEyeHeight)));
+                head.localPosition = position + Vector3.up * (originHeight + virtualLift);
+            }
             var rotation = headRotation.ReadValue<Quaternion>();
             if (device.TryGetFeatureValue(UnityEngine.XR.CommonUsages.centerEyeRotation, out Quaternion eyeRotation)) rotation = eyeRotation;
             else if (device.TryGetFeatureValue(UnityEngine.XR.CommonUsages.deviceRotation, out Quaternion deviceRotation)) rotation = deviceRotation;
             if (Quaternion.Dot(rotation, rotation) > 0.1f) head.localRotation = rotation;
-            left?.UpdatePose(originHeight, sampleVelocity);
-            right?.UpdatePose(originHeight, sampleVelocity);
+            left?.UpdatePose(originHeight + virtualLift, sampleVelocity);
+            right?.UpdatePose(originHeight + virtualLift, sampleVelocity);
             if (avatar != null)
                 avatar.SetHandTargets(left.Tracked ? left.Visual : null, right.Tracked ? right.Visual : null);
             AlignAvatar();
@@ -144,8 +153,9 @@ namespace PartyQuest
             if (difference > 35f)
                 avatar.transform.localRotation = Quaternion.RotateTowards(avatar.transform.localRotation,
                     targetYaw, Mathf.Max(0f, Time.deltaTime) * 120f);
-            float scale = Mathf.Clamp(head.localPosition.y / 1.685f, 0.75f, 1.18f);
+            float scale = 0.98f;
             avatar.transform.localScale = Vector3.one * scale;
+            avatar.SetCrouch(Mathf.Clamp01((1.62f - head.localPosition.y) / 0.85f));
             // The eye is in front of the head and the torso is behind it.
             // This keeps the camera clear of the shirt as the player turns.
             var back = avatar.transform.localRotation * Vector3.forward * (0.14f * scale);
@@ -182,7 +192,9 @@ namespace PartyQuest
                 }
                 var stick = move.ReadValue<Vector2>();
                 MovePlayer(stick, head.forward);
-                float yaw = turn.ReadValue<Vector2>().x;
+                Vector2 rightStick = turn.ReadValue<Vector2>();
+                AdjustHeight(rightStick.y);
+                float yaw = rightStick.x;
                 if (Mathf.Abs(yaw) < 0.25f) snapReady = true;
                 if (ComfortSettings.SmoothTurn)
                 {
@@ -205,10 +217,8 @@ namespace PartyQuest
                 snapPulse = Mathf.MoveTowards(snapPulse, 0f, Time.deltaTime * 3f);
                 left.Tick(mapMenu);
                 right.Tick(mapMenu);
-                var hint = InteractionQueries.Hint(right.AimPose.position, right.AimPose.forward, true);
-                if (string.IsNullOrEmpty(hint)) hint = InteractionQueries.Hint(left.AimPose.position, left.AimPose.forward, true);
-                SetHint(hint);
-                if (ComfortSettings.TeleportEnabled && teleport.WasPressedThisFrame()
+                SetHint("");
+                if (ComfortSettings.TeleportEnabled && teleport.WasReleasedThisFrame()
                     && InteractionQueries.Raycast(right.AimPose.position, right.AimPose.forward, out var hit, 12f)
                     && InteractionQueries.CanTeleport(hit, motor.radius, motor.height))
                 {
@@ -288,6 +298,28 @@ namespace PartyQuest
             }
         }
 
+        private void AdjustHeight(float stick)
+        {
+            float axis = Mathf.Abs(stick) < 0.22f ? 0f : Mathf.Sign(stick) * (Mathf.Abs(stick) - 0.22f) / 0.78f;
+            float next = Mathf.Clamp(virtualLift + axis * Time.deltaTime * 0.8f,
+                Mathf.Max(-0.95f, 0.70f - physicalEyeHeight),
+                Mathf.Min(0.95f, Mathf.Max(0f, 1.90f - physicalEyeHeight)));
+            // Avoid increasing the capsule into a ceiling.
+            float height = Mathf.Clamp(physicalEyeHeight + next + 0.08f, 0.80f, 1.90f);
+            if (height > motor.height)
+            {
+                Vector3 top = transform.position + Vector3.up * (height - motor.radius);
+                int count = Physics.OverlapSphereNonAlloc(top, motor.radius * 0.95f, heightHits,
+                    ~(1 << 2), QueryTriggerInteraction.Ignore);
+                for (int i = 0; i < count; i++) if (heightHits[i] != motor) return;
+            }
+            virtualLift = next;
+            motor.height = height;
+            motor.center = Vector3.up * (height * 0.5f);
+        }
+
+        public void ResetVirtualHeight() { virtualLift = 0f; }
+
         public void SetWristCalibration(bool isLeft, WristCalibration calibration)
         {
             calibration.Save(isLeft);
@@ -325,7 +357,8 @@ namespace PartyQuest
             if (motor.isGrounded && verticalSpeed < 0) verticalSpeed = -1f;
             verticalSpeed += -9.81f * Time.deltaTime;
             motor.Move((horizontal + Vector3.up * verticalSpeed) * Time.deltaTime);
-            if (motor.isGrounded) WorldAudio.Step(transform.position, horizontal.magnitude);
+            if (motor.isGrounded)
+                WorldAudio.Step(transform.position, Vector3.ProjectOnPlane(motor.velocity, Vector3.up).magnitude);
         }
 
         private void RebaseHands(Vector3 pivot, Quaternion rotation, Vector3 translation)
@@ -380,7 +413,10 @@ namespace PartyQuest
             public bool Tracked => driver.Tracked;
             private readonly InputAction position, rotation, aimPosition, aimRotation, tracked;
             private readonly InputAction grip, trigger, thumb;
-            private readonly GameObject beam, marker;
+            private readonly GameObject marker;
+            private Vector3 previousContact;
+            private bool haveContactSample;
+            private static readonly Collider[] DoorHits = new Collider[24];
             private readonly bool canTeleport;
             private readonly XRNode node;
             private readonly QuestPlayer player;
@@ -410,11 +446,6 @@ namespace PartyQuest
                 node = canTeleport ? XRNode.RightHand : XRNode.LeftHand;
                 calibration = WristCalibration.Load(!canTeleport);
                 driver = PhysicalHandDriver.Create(hand, player.motor);
-                beam = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                beam.name = "Pointer beam"; beam.layer = 2;
-                UnityEngine.Object.Destroy(beam.GetComponent<Collider>());
-                beam.GetComponent<Renderer>().sharedMaterial = SurfaceMaterials.Create(new Color(0.25f, 0.85f, 0.76f));
-                beam.SetActive(false);
                 marker = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
                 marker.name = "Teleport marker"; marker.layer = 2;
                 UnityEngine.Object.Destroy(marker.GetComponent<Collider>());
@@ -434,7 +465,8 @@ namespace PartyQuest
             {
                 driver.SetTracked(false);
                 if (held != null) { held.ReleaseHand(driver); held = null; }
-                beam.SetActive(false); marker.SetActive(false);
+                marker.SetActive(false);
+                haveContactSample = false;
                 triggerDown = gripDown = wasContact = false;
             }
 
@@ -468,10 +500,12 @@ namespace PartyQuest
             {
                 if (!Tracked) return;
                 UpdatePointer();
+                MoveDoors();
                 float blend = 1f - Mathf.Exp(-18f * Time.deltaTime);
                 gripValue = Mathf.Lerp(gripValue, grip.ReadValue<float>(), blend);
                 triggerValue = Mathf.Lerp(triggerValue, trigger.ReadValue<float>(), blend);
                 thumbValue = Mathf.Lerp(thumbValue, thumb.ReadValue<float>(), blend);
+                driver.SetFingerInput(gripValue, triggerValue, thumbValue);
                 if (player.avatar != null) player.avatar.SetFingers(!canTeleport, gripValue, triggerValue, thumbValue);
                 if (driver.InContact && !wasContact && Time.time >= nextContactPulse)
                 {
@@ -499,37 +533,51 @@ namespace PartyQuest
                 }
                 if (pressing && !triggerDown)
                 {
-                    if (InteractionQueries.Activate(AimPose.position, AimPose.forward)) Pulse(0.25f, 0.05f);
+                    // Controls are operated at the hand, with no distant door toggle.
+                    if (InteractionQueries.ActivateNear(Visual.position + Visual.forward * 0.06f))
+                        Pulse(0.25f, 0.05f);
                 }
                 triggerDown = pressing;
             }
 
             public void Pulse(float amplitude, float duration)
             {
+                if (!SandboxController.Haptics) return;
                 var device = UnityEngine.XR.InputDevices.GetDeviceAtXRNode(node);
                 if (device.isValid && device.TryGetHapticCapabilities(out var caps) && caps.supportsImpulse)
                     device.SendHapticImpulse(0, amplitude, duration);
             }
 
+            private void MoveDoors()
+            {
+                Vector3 point = Visual.position + Visual.forward * 0.065f;
+                Vector3 trackedPoint = Pose.position;
+                if (!haveContactSample) { previousContact = trackedPoint; haveContactSample = true; return; }
+                Vector3 delta = Vector3.ClampMagnitude(trackedPoint - previousContact, 0.08f);
+                previousContact = trackedPoint;
+                if (delta.sqrMagnitude < 0.000001f) return;
+                int count = Physics.OverlapSphereNonAlloc(point, 0.11f, DoorHits, ~4, QueryTriggerInteraction.Ignore);
+                DoorHinge last = null;
+                for (int i = 0; i < count; i++)
+                {
+                    var door = DoorHits[i].GetComponentInParent<DoorHinge>();
+                    if (door == null || door == last) continue;
+                    door.Push(point, delta);
+                    last = door;
+                }
+            }
+
             private void UpdatePointer()
             {
-                float length = 10f;
-                bool floor = false;
-                Vector3 point = AimPose.position + AimPose.forward * length;
-                if (Physics.Raycast(AimPose.position, AimPose.forward, out var hit, length, ~4, QueryTriggerInteraction.Ignore))
+                bool show = canTeleport && ComfortSettings.TeleportEnabled &&
+                    player.teleport.ReadValue<float>() > 0.5f;
+                marker.SetActive(false);
+                if (!show) return;
+                if (Physics.Raycast(AimPose.position, AimPose.forward, out var hit, 12f, ~4, QueryTriggerInteraction.Ignore)
+                    && InteractionQueries.CanTeleport(hit, player.motor.radius, player.motor.height))
                 {
-                    length = Mathf.Max(0.01f, hit.distance);
-                    point = hit.point;
-                    floor = canTeleport && ComfortSettings.TeleportEnabled && InteractionQueries.CanTeleport(hit);
-                }
-                beam.SetActive(true);
-                beam.transform.position = AimPose.position + AimPose.forward * (length * 0.5f);
-                beam.transform.rotation = AimPose.rotation;
-                beam.transform.localScale = new Vector3(0.006f, 0.006f, length);
-                marker.SetActive(canTeleport && floor);
-                if (canTeleport && floor)
-                {
-                    marker.transform.position = point + Vector3.up * 0.015f;
+                    marker.SetActive(true);
+                    marker.transform.position = hit.point + Vector3.up * 0.015f;
                     marker.transform.localScale = new Vector3(0.23f, 0.008f, 0.23f);
                 }
             }
@@ -539,11 +587,6 @@ namespace PartyQuest
                 if (driver != null) UnityEngine.Object.Destroy(driver.gameObject);
                 if (Pose != null) UnityEngine.Object.Destroy(Pose.gameObject);
                 if (AimPose != null) UnityEngine.Object.Destroy(AimPose.gameObject);
-                if (beam != null)
-                {
-                    UnityEngine.Object.Destroy(beam.GetComponent<Renderer>().sharedMaterial);
-                    UnityEngine.Object.Destroy(beam);
-                }
                 if (marker != null)
                 {
                     UnityEngine.Object.Destroy(marker.GetComponent<Renderer>().sharedMaterial);

@@ -283,6 +283,7 @@ Shader "PartyQuest/Surface"
                 }
                 else if (nightOutside > 0.5)
                     lit = baseColor.rgb * PQNightLight(n) + emission;
+                lit += baseColor.rgb * PQFireGlow(i.worldPosition, n);
                 lit *= PQRoomExposure(i.worldPosition) * lerp(0.055, 1.0, _PQScreenOn);
                 float3 result = filmic(PQLimitHighlights(lit));
                 if (useReflection)
